@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.png" width="128" height="128" alt="Pill 3DS pixel-art orange icon">
+  <a href="assets/logo.png"><img src="assets/logo.png" width="256" height="256" alt="Pill 3DS lettering inside a peeled orange"></a>
 </p>
 
 <h1 align="center">Pill 3DS</h1>
