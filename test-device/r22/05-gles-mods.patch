@@ -1,0 +1,1261 @@
+--- a/src/citra_libretro/citra_libretro.cpp
++++ b/src/citra_libretro/citra_libretro.cpp
+@@ -2,6 +2,7 @@
+ // Licensed under GPLv3 or any later version
+ // Refer to the LICENSE.txt file included.
+ 
++#include "core/file_sys/peel_mods.h"
+ #include <list>
+ #include <numeric>
+ #include <vector>
+@@ -447,6 +448,7 @@
+ 
+     u64 program_id{};
+     Core::System::GetInstance().GetAppLoader().ReadProgramId(program_id);
++    FileSys::PeelMods::title = FileSys::GetModId(program_id);
+     Core::System::GetInstance().GPU().ApplyPerProgramSettings(program_id);
+ 
+     if (Settings::values.use_disk_shader_cache) {
+@@ -589,7 +591,19 @@
+ /**
+  * libretro callback; Called when a game is to be loaded.
+  */
++extern "C" int peel_mod_select(int delta, char* out, size_t size, u64* id) {
++    using namespace FileSys::PeelMods;
++    if (!title || !id) return -1;
++    *id = title;
++    return Cycle(Root(title), delta, out, size);
++}
++
+ bool retro_load_game(const struct retro_game_info* info) {
++    {
++        std::scoped_lock guard(FileSys::PeelMods::lock);
++        FileSys::PeelMods::session.clear();
++        FileSys::PeelMods::title = 0;
++    }
+     LOG_INFO(Frontend, "Starting Azahar RetroArch game...");
+ 
+ #if CITRA_ARCH(x86_64) && CITRA_HAS_SSE42
+--- a/src/core/file_sys/ncch_container.cpp
++++ b/src/core/file_sys/ncch_container.cpp
+@@ -2,6 +2,7 @@
+ // Licensed under GPLv3 or any later version
+ // Refer to the LICENSE.txt file included.
+ 
++#include "core/file_sys/peel_mods.h"
+ #include <cstring>
+ #include <memory>
+ #include <span>
+@@ -307,9 +308,8 @@
+                 return Loader::ResultStatus::Error;
+             }
+ 
+-            const auto mods_path =
+-                fmt::format("{}mods/{:016X}/", FileUtil::GetUserPath(FileUtil::UserPath::LoadDir),
+-                            GetModId(ncch_header.program_id));
++            const auto mods = PeelMods::Current(ncch_header.program_id);
++            const auto& mods_path = mods.root;
+             const std::array<std::string, 2> exheader_override_paths{{
+                 mods_path + "exheader.bin",
+                 filepath + ".exheader",
+@@ -317,6 +317,7 @@
+ 
+             bool has_exheader_override = false;
+             for (const auto& path : exheader_override_paths) {
++                if (!mods.legacy) break;
+                 FileUtil::IOFile exheader_override_file{path, "rb"};
+                 if (read_exheader(&exheader_override_file)) {
+                     has_exheader_override = true;
+@@ -526,16 +527,33 @@
+     return Loader::ResultStatus::ErrorNotUsed;
+ }
+ 
++// Check record framing before handing a managed profile to the existing patch readers.
++static bool ManagedPatchFramed(std::span<const u8> data, bool ips) {
++    if (!ips) return data.size() >= 19 && std::memcmp(data.data(), "BPS1", 4) == 0;
++    if (data.size() < 8 || std::memcmp(data.data(), "PATCH", 5) != 0) return false;
++    data = data.subspan(5);
++    while (data.size() >= 3) {
++        if (std::memcmp(data.data(), "EOF", 3) == 0)
++            return data.size() == 3 || data.size() == 6;
++        if (data.size() < 5) return false;
++        const size_t count = (data[3] << 8) | data[4];
++        const size_t record = count ? count + 5 : 8;
++        if (record > data.size()) return false;
++        data = data.subspan(record);
++    }
++    return false;
++}
++
+ Loader::ResultStatus NCCHContainer::ApplyCodePatch(std::vector<u8>& code) const {
+     struct PatchLocation {
+         std::string path;
+         Loader::ResultStatus (*patch_fn)(const std::vector<u8>& patch, std::vector<u8>& code);
+     };
+ 
+-    const auto mods_path =
+-        fmt::format("{}mods/{:016X}/", FileUtil::GetUserPath(FileUtil::UserPath::LoadDir),
+-                    GetModId(ncch_header.program_id));
++    const auto mods = PeelMods::Current(ncch_header.program_id);
++    const auto& mods_path = mods.root;
+ 
++    if (mods_path.empty()) return Loader::ResultStatus::ErrorNotUsed;
+     constexpr u32 system_module_tid_high = 0x00040130;
+ 
+     std::string luma_ips_location;
+@@ -559,7 +577,8 @@
+         {filepath + ".exefsdir/code.bps", Patch::ApplyBpsPatch},
+     }};
+ 
+-    for (const PatchLocation& info : patch_paths) {
++    for (size_t i = 0; i < (mods.legacy ? patch_paths.size() : 4); ++i) {
++        const PatchLocation& info = patch_paths[i];
+         FileUtil::IOFile patch_file{info.path, "rb"};
+         if (!patch_file)
+             continue;
+@@ -568,6 +587,10 @@
+         if (patch_file.ReadBytes(patch.data(), patch.size()) != patch.size())
+             return Loader::ResultStatus::ErrorPatches;
+ 
++        if (!mods.legacy && !ManagedPatchFramed(patch, info.patch_fn == Patch::ApplyIpsPatch)) {
++            LOG_ERROR(Service_FS, "Invalid patch in Peel profile {}", info.path);
++            return Loader::ResultStatus::ErrorPatches;
++        }
+         LOG_INFO(Service_FS, "File {} patching code.bin", info.path);
+         auto patch_result = info.patch_fn(patch, code);
+         if (patch_result != Loader::ResultStatus::Success)
+@@ -594,9 +617,9 @@
+     else
+         return Loader::ResultStatus::Error;
+ 
+-    const auto mods_path =
+-        fmt::format("{}mods/{:016X}/", FileUtil::GetUserPath(FileUtil::UserPath::LoadDir),
+-                    GetModId(ncch_header.program_id));
++    const auto mods = PeelMods::Current(ncch_header.program_id);
++    const auto& mods_path = mods.root;
++    if (!mods.legacy) return Loader::ResultStatus::ErrorNotUsed;
+     const std::array<std::string, 3> override_paths{{
+         mods_path + "exefs/" + override_name,
+         mods_path + override_name,
+@@ -659,10 +682,9 @@
+         std::make_shared<DirectRomFSReader>(std::make_unique<FileUtil::SubIOFile>(
+             std::move(romfs_file_inner), romfs_offset, romfs_size));
+ 
+-    const auto path =
+-        fmt::format("{}mods/{:016X}/", FileUtil::GetUserPath(FileUtil::UserPath::LoadDir),
+-                    GetModId(ncch_header.program_id));
+-    if (!is_proto && use_layered_fs &&
++    const auto mods = PeelMods::Current(ncch_header.program_id);
++    const auto& path = mods.root;
++    if (!path.empty() && !is_proto && use_layered_fs &&
+         (FileUtil::Exists(path + "romfs/") || FileUtil::Exists(path + "romfs_ext/"))) {
+ 
+         romfs_file = std::make_shared<LayeredFS>(std::move(direct_romfs), path + "romfs/",
+--- /dev/null
++++ b/src/core/file_sys/peel_mods.h
+@@ -0,0 +1,111 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++#include <algorithm>
++#include <filesystem>
++#include <fstream>
++#include <map>
++#include <mutex>
++#include <string>
++#include <vector>
++#include <cstdio>
++#include <unistd.h>
++#include <fmt/format.h>
++#include "common/file_util.h"
++
++namespace FileSys {
++u64 GetModId(u64 program_id);
++namespace PeelMods {
++namespace fs = std::filesystem;
++inline std::string Root(u64 id) {
++    return fmt::format("{}mods/{:016X}/", FileUtil::GetUserPath(FileUtil::UserPath::LoadDir),
++                       GetModId(id));
++}
++inline bool SafeName(const std::string& name) {
++    return !name.empty() && name.size() <= 96 && name.front() != '.' &&
++           name.find_first_of("/\\") == std::string::npos &&
++           std::none_of(name.begin(), name.end(), [](unsigned char c) { return c < 32 || c == 127; });
++}
++inline bool Folder(const fs::path& path) {
++    std::error_code ec;
++    return fs::is_directory(fs::symlink_status(path, ec));
++}
++inline bool Valid(const fs::path& path) {
++    if (!Folder(path)) return false;
++    int patches = 0;
++    for (auto name : {"code.ips", "code.bps", "exefs/code.ips", "exefs/code.bps"}) {
++        std::error_code ec;
++        if (fs::is_regular_file(fs::symlink_status(path / name, ec))) ++patches;
++    }
++    return patches <= 1 && (patches || Folder(path / "romfs") || Folder(path / "romfs_ext"));
++}
++struct Choice {
++    std::string root;
++    bool legacy{};
++};
++// Opt in per title. Missing or unavailable selections load no overrides.
++// An explicit ".default" retains the legacy Azahar search order.
++inline std::string Read(const std::string& root) {
++    const auto dir = root + "peel/";
++    std::error_code ec;
++    if (!Folder(dir) || !fs::exists(dir + ".active", ec)) return ".off";
++    std::ifstream in(dir + ".active");
++    std::string name;
++    if (std::getline(in, name) && (name == ".default" ||
++        (SafeName(name) && Valid(dir + name)))) return name;
++    return ".off";
++}
++inline Choice Resolve(const std::string& root) {
++    const auto name = Read(root);
++    if (name == ".default") return {root, true};
++    if (name == ".off") return {};
++    return {root + "peel/" + name + "/", false};
++}
++inline std::mutex lock;
++inline std::map<u64, Choice> session;
++inline u64 title{};
++inline Choice Current(u64 id) {
++    std::scoped_lock guard(lock);
++    id = GetModId(id);
++    auto [it, fresh] = session.try_emplace(id);
++    if (fresh) it->second = Resolve(Root(id));
++    return it->second;
++}
++inline bool Save(const std::string& root, const std::string& name) {
++    const auto dir = root + "peel/";
++    std::error_code ec;
++    fs::create_directories(dir, ec);
++    if (ec || !Folder(dir) || !(name == ".default" || name == ".off" ||
++        (SafeName(name) && Valid(dir + name)))) return false;
++    auto tmp = dir + ".active.XXXXXX";
++    const int fd = mkstemp(tmp.data());
++    if (fd < 0) return false;
++    const auto line = name + "\n";
++    bool ok = write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size());
++    ok = close(fd) == 0 && ok;
++    if (ok && std::rename(tmp.c_str(), (dir + ".active").c_str()) == 0) return true;
++    std::remove(tmp.c_str());
++    return false;
++}
++inline int Cycle(const std::string& root, int delta, char* out, size_t size) {
++    std::vector<std::string> choices{".default", ".off"};
++    const auto dir = root + "peel/";
++    std::error_code ec;
++    if (Folder(dir)) {
++        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
++            const auto name = it->path().filename().string();
++            if (SafeName(name) && Valid(it->path())) choices.push_back(name);
++        }
++    }
++    if (ec || !out || size < 97) return -1;
++    std::sort(choices.begin() + 2, choices.end());
++    auto pos = std::find(choices.begin(), choices.end(), Read(root)) - choices.begin();
++    if (size_t(pos) >= choices.size()) pos = 1;
++    if (delta) {
++        pos = (pos + choices.size() + (delta < 0 ? -1 : 1)) % choices.size();
++        if (!Save(root, choices[pos])) return -1;
++    }
++    std::snprintf(out, size, "%s", choices[pos].c_str());
++    return int(choices.size()) - 2;
++}
++} // namespace PeelMods
++} // namespace FileSys
+--- /dev/null
++++ b/src/video_core/peel_gles.h
+@@ -0,0 +1,44 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++#include <cstdlib>
++#include <cstring>
++
++namespace PeelGL {
++// Read once per process. The frontend sets overrides before loading the core.
++inline bool Flag(const char* name, bool fallback) {
++    const char* val = std::getenv(name);
++    return val ? std::strcmp(val, "1") == 0 : fallback;
++}
++inline bool Reachable() {
++    static const bool enabled = Flag("PEEL_GL_REACHABLE_VS", true);
++    return enabled;
++}
++inline bool VertexW() {
++    static const bool enabled = Flag("PEEL_GL_VERTEX_W", true);
++    return enabled;
++}
++inline bool Reuse() {
++    static const bool enabled = Flag("PEEL_GL_BOTTOM_REUSE", true);
++    return enabled;
++}
++inline bool Metrics() {
++    static const bool enabled = Flag("PEEL_GL_METRICS", false);
++    return enabled;
++}
++template <typename Layout>
++bool Disjoint(const Layout& layout) {
++    const auto& a = layout.top_screen;
++    const auto& b = layout.bottom_screen;
++    return layout.top_screen_enabled && layout.bottom_screen_enabled &&
++           !layout.additional_screen_enabled &&
++           layout.top_opacity == 1.f && layout.bottom_opacity == 1.f &&
++           (a.bottom <= b.top || b.bottom <= a.top || a.right <= b.left || b.right <= a.left);
++}
++template <typename Key>
++bool KeepLayer(Key& previous, bool& valid, const Key& current, bool eligible) {
++    const bool same = eligible && valid && std::memcmp(&current, &previous, sizeof(Key)) == 0;
++    valid = eligible;
++    if (eligible) std::memcpy(&previous, &current, sizeof(Key));
++    return same;
++}
++} // namespace PeelGL
+--- a/src/video_core/pica/shader_setup.cpp
++++ b/src/video_core/pica/shader_setup.cpp
+@@ -3,8 +3,10 @@
+ // Refer to the misc/licenses/gplv2.txt file included.
+ 
+ #include <algorithm>
++#include <array>
+ #include <limits>
+ #include <utility>
++#include <boost/container/small_vector.hpp>
+ #include <nihstro/shader_bytecode.h>
+ #include "common/assert.h"
+ #include "common/bit_set.h"
+@@ -147,7 +149,7 @@
+                 break;
+             }
+         }
+-        specialized_bools.clear();
++        legacy_bools.clear();
+         tested_bools_program_hash = program_hash;
+         tested_bools_valid = true;
+     }
+@@ -156,15 +158,143 @@
+         return {};
+     }
+     const u16 values = bool_uniforms & tested_bools;
+-    if (std::ranges::find(specialized_bools, values) == specialized_bools.end()) {
+-        if (specialized_bools.size() == specialized_bools.capacity()) {
++    if (std::ranges::find(legacy_bools, values) == legacy_bools.end()) {
++        if (legacy_bools.size() == legacy_bools.capacity()) {
+             return {};
+         }
+-        specialized_bools.push_back(values);
++        legacy_bools.push_back(values);
+     }
+     return {tested_bools, values};
+ }
+ 
++ShaderSetup::Reached ShaderSetup::GetReached(u32 entry) {
++    using nihstro::Instruction;
++    using nihstro::OpCode;
++
++    const u64 key = Common::HashCombine(GetProgramCodeHash(), GetSwizzleDataHash(), u64{entry});
++    if (const auto known = reached_programs.find(key); known != reached_programs.end()) {
++        return known->second;
++    }
++
++    // Every stretch of code the program can run is followed: from where it begins to the
++    // instruction that ends the program, or to where the stretch ends (the return of a call,
++    // the end of a loop's body or of a branch). The translation to a host shader follows the
++    // same stretches (ControlFlowAnalyzer in the GLSL decompiler), those of both outcomes of a
++    // test among them unless it knows the outcome, so it reads nothing that is not followed
++    // here. `ends` holds, for each instruction come to, the farthest end it was followed to.
++    std::array<u16, MAX_PROGRAM_CODE_LENGTH> ends{};
++    boost::container::small_vector<std::pair<u32, u32>, 64> to_follow;
++    const auto follow = [&to_follow](u32 begin, u32 end) {
++        if (begin >= MAX_PROGRAM_CODE_LENGTH || begin == end) {
++            return;
++        }
++        // (A stretch that begins past its end runs to the end of the memory, as the
++        // translation takes it)
++        to_follow.emplace_back(
++            begin, begin < end ? std::min(end, MAX_PROGRAM_CODE_LENGTH) : MAX_PROGRAM_CODE_LENGTH);
++    };
++    follow(entry, MAX_PROGRAM_CODE_LENGTH);
++
++    Reached reached{};
++    while (!to_follow.empty()) {
++        const auto [begin, end] = to_follow.back();
++        to_follow.pop_back();
++        for (u32 offset = begin; offset < end; ++offset) {
++            if (ends[offset] >= end) {
++                // Followed from here before, as far or farther
++                break;
++            }
++            ends[offset] = static_cast<u16>(end);
++            const Instruction instr = {program_code[offset]};
++            const u32 dest = instr.flow_control.dest_offset;
++            const u32 count = instr.flow_control.num_instructions;
++            const OpCode::Id opcode = instr.opcode.Value();
++            if (opcode == OpCode::Id::CALLU || opcode == OpCode::Id::IFU ||
++                opcode == OpCode::Id::JMPU) {
++                reached.tested_bools |= static_cast<u16>(1u << instr.flow_control.bool_uniform_id);
++            }
++            if (opcode == OpCode::Id::END) {
++                break;
++            }
++            switch (opcode) {
++            case OpCode::Id::JMPC:
++            case OpCode::Id::JMPU:
++                follow(dest, end);
++                break;
++            case OpCode::Id::CALL:
++            case OpCode::Id::CALLC:
++            case OpCode::Id::CALLU:
++                follow(dest, dest + count);
++                break;
++            case OpCode::Id::IFC:
++            case OpCode::Id::IFU:
++                // The first branch, the second, and what comes after both
++                follow(offset + 1, dest);
++                follow(dest, dest + count);
++                follow(dest + count, end);
++                break;
++            case OpCode::Id::LOOP:
++                // The body, and what comes after it
++                follow(offset + 1, dest + 1);
++                follow(dest + 1, end);
++                break;
++            default:
++                break;
++            }
++        }
++    }
++
++    boost::container::small_vector<u32, 1024> code;
++    boost::container::small_vector<u32, 512> descriptors;
++    for (u32 offset = 0; offset < MAX_PROGRAM_CODE_LENGTH; ++offset) {
++        if (ends[offset] == 0) {
++            continue;
++        }
++        const Instruction instr = {program_code[offset]};
++        code.push_back(offset);
++        code.push_back(program_code[offset]);
++        // (The descriptor the translation reads for the instruction, where it reads one)
++        switch (instr.opcode.Value().GetInfo().type) {
++        case OpCode::Type::Arithmetic:
++            descriptors.push_back(swizzle_data[instr.common.operand_desc_id]);
++            break;
++        case OpCode::Type::MultiplyAdd:
++            descriptors.push_back(swizzle_data[instr.mad.operand_desc_id]);
++            break;
++        default:
++            break;
++        }
++    }
++    reached.code_hash = Common::ComputeHash64(code.data(), code.size() * sizeof(u32));
++    reached.swizzle_hash =
++        Common::ComputeHash64(descriptors.data(), descriptors.size() * sizeof(u32));
++
++    if (reached_programs.size() >= MAX_KEPT) {
++        reached_programs.clear();
++    }
++    reached_programs.emplace(key, reached);
++    return reached;
++}
++
++ShaderSetup::BoolSpecialization ShaderSetup::GetBoolSpecialization(u16 bool_uniforms, u32 entry) {
++    const Reached reached = GetReached(entry);
++    if (reached.tested_bools == 0) {
++        return {};
++    }
++    const u16 values = bool_uniforms & reached.tested_bools;
++    if (specialized_bools.size() >= MAX_KEPT) {
++        specialized_bools.clear();
++    }
++    auto& sets = specialized_bools[Common::HashCombine(reached.code_hash, reached.swizzle_hash)];
++    if (std::ranges::find(sets, values) == sets.end()) {
++        if (sets.size() == sets.capacity()) {
++            return {};
++        }
++        sets.push_back(values);
++    }
++    return {reached.tested_bools, values};
++}
++
+ u64 ShaderSetup::GetSwizzleDataHash() {
+     if (swizzle_data_hash_dirty) {
+         swizzle_data_hash =
+--- a/src/video_core/pica/shader_setup.h
++++ b/src/video_core/pica/shader_setup.h
+@@ -5,6 +5,7 @@
+ #pragma once
+ 
+ #include <optional>
++#include <unordered_map>
+ #include <boost/container/static_vector.hpp>
+ #include "common/vector_math.h"
+ #include "video_core/pica/packed_attribute.h"
+@@ -94,16 +95,42 @@
+     };
+ 
+     /**
+-     * Returns the bool uniforms that a host shader translated from the current program should
+-     * have compiled in, given the current value of all bool uniforms.
++     * Returns the bool uniforms that a host shader translated from the current program, run
++     * from `entry`, should have compiled in, given the current value of all bool uniforms.
+      *
+      * Programs test bool uniforms to select code paths (CALLU, IFU, JMPU), typically with one
+      * set of values per material. A host shader that knows the values only contains the paths
+      * taken, which host shader compilers deal with far better than with a translation of every
+      * path in the program. The price is one host shader per set of values, so only a limited
+      * number of sets is specialized per program. Draws with other values get an empty mask.
++     * Only the bools tested where a run from `entry` can come count (see GetReached).
+      */
+     BoolSpecialization GetBoolSpecialization(u16 bool_uniforms);
++    BoolSpecialization GetBoolSpecialization(u16 bool_uniforms, u32 entry);
++
++    /// What a run of the current program from one entry point can come to
++    struct Reached {
++        /// Of the instructions, each with where it lies
++        u64 code_hash;
++        /// Of the operand descriptors those instructions name, in the instructions' order
++        u64 swizzle_hash;
++        /// The bool uniforms tested on the way
++        u16 tested_bools;
++    };
++
++    /**
++     * What a run of the current program from `entry` can come to: the instructions on every
++     * path from there (both ways at each test, whatever the uniforms hold), the operand
++     * descriptors they name and the bool uniforms they test. What a host shader translated
++     * from the program is made of, and so what tells two such shaders apart.
++     *
++     * The whole of the code and descriptor memory does not: it keeps what earlier programs
++     * left behind a shorter one loaded over them, and a game that loads a program for each
++     * material ends up with the same program in memory that differs from draw to draw past
++     * its end (Fire Emblem Echoes: Shadows of Valentia: 185 states of the memory in ten
++     * seconds of a battle for 25 programs as far as they are run).
++     */
++    Reached GetReached(u32 entry);
+ 
+     inline void UpdateProgramCode(size_t offset, u32 value) {
+         u32& inst = program_code[offset];
+@@ -199,11 +226,18 @@
+     /// Most sets of bool uniform values that host shaders are specialized for, per program
+     static constexpr std::size_t MAX_BOOL_SPECIALIZATIONS = 32;
+ 
+-    // Derived from the program code, and therefore not part of the serialized state.
++    // Derived from the program code, and therefore not part of the serialized state: what was
++    // found reachable, by the state of the memory and the entry point, and the sets of bool
++    // uniform values host shaders are specialized for, by what is reachable.
+     bool tested_bools_valid{false};
+     u64 tested_bools_program_hash{0};
+     u16 tested_bools{0};
+-    boost::container::static_vector<u16, MAX_BOOL_SPECIALIZATIONS> specialized_bools;
++    boost::container::static_vector<u16, MAX_BOOL_SPECIALIZATIONS> legacy_bools;
++
++    static constexpr std::size_t MAX_KEPT = 1024;
++    std::unordered_map<u64, Reached> reached_programs;
++    std::unordered_map<u64, boost::container::static_vector<u16, MAX_BOOL_SPECIALIZATIONS>>
++        specialized_bools;
+ 
+     // ProgramCode program_code_fixup{};
+     // bool program_code_pending_fixup{true};
+--- a/src/video_core/rasterizer_accelerated.cpp
++++ b/src/video_core/rasterizer_accelerated.cpp
+@@ -336,6 +336,13 @@
+         fs_data.depth_scale = f24::FromRaw(regs.rasterizer.viewport_depth_range).ToFloat32();
+         fs_data.depth_offset = f24::FromRaw(regs.rasterizer.viewport_depth_near_plane).ToFloat32();
+         fs_data_dirty = true;
++        // (the geometry shader of a draw with W-buffering works the depth out per vertex)
++        if (vs_data.depth_scale != fs_data.depth_scale ||
++            vs_data.depth_offset != fs_data.depth_offset) {
++            vs_data.depth_scale = fs_data.depth_scale;
++            vs_data.depth_offset = fs_data.depth_offset;
++            vs_data_dirty = true;
++        }
+     }
+ 
+     // Sync alpha testing and blending uniforms
+--- /dev/null
++++ b/src/video_core/rasterizer_cache/peel_bottom.h
+@@ -0,0 +1,110 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++#include <algorithm>
++#include <array>
++#include <string_view>
++#include "common/resolution_scale.h"
++#include "video_core/peel_gles.h"
++
++namespace PeelGL {
++inline float BottomScale() {
++    static const float value = [] {
++        const char* env = std::getenv("PEEL_BOTTOM_SCALE");
++        const std::string_view s = env ? env : "";
++        if (s == "0.75") return 0.75f;
++        if (s == "1") return 1.f;
++        if (s == "1.25") return 1.25f;
++        if (s == "1.5") return 1.5f;
++        if (s == "2") return 2.f;
++        return 0.f;
++    }();
++    return value;
++}
++
++// ResolutionScale clamps to 1x. Use the same 3/4 surface transform as the
++// global 0.75x mode, independently of the top screen and its half-scale flags.
++template <typename Params>
++inline void ApplyBottomScale(Params& target, float scale) {
++    target.reduced_scale = scale == 0.75f;
++    target.res_scale = target.reduced_scale ? Common::ResolutionScale{}
++                                            : Common::ResolutionScale::Closest(scale);
++    target.half_scale_x = target.half_scale_y = false;
++}
++
++// Only learn from a complete display transfer into a known LCD buffer. An address
++// shared by both screens is never evidence for a bottom-only render target.
++class BottomTargets {
++    struct Target {
++        u32 addr{}, stride{}, height{}, format{}, age{};
++        bool shared{};
++    };
++    std::array<Target, 12> recent{};
++    std::array<u32, 4> upper{};
++    std::array<u32, 2> lower{};
++    u32 width{}, height{};
++public:
++    template <typename Config>
++    bool SetScreens(const Config& top, const Config& bottom) {
++        const std::array<u32, 4> a{top.address_left1, top.address_left2,
++                                   top.address_right1, top.address_right2};
++        const std::array<u32, 2> b{bottom.address_left1, bottom.address_left2};
++        if (upper == a && lower == b && width == bottom.width && height == bottom.height)
++            return false;
++        upper = a;
++        lower = b;
++        width = bottom.width;
++        height = bottom.height;
++        recent = {};
++        return true;
++    }
++    bool IsOutput(u32 addr) const {
++        return addr && std::find(lower.begin(), lower.end(), addr) != lower.end() &&
++               std::find(upper.begin(), upper.end(), addr) == upper.end();
++    }
++    bool Tick() {
++        bool changed = false;
++        for (auto& item : recent) {
++            if (item.addr && ++item.age > 4) {
++                item = {};
++                changed = true;
++            }
++        }
++        return changed;
++    }
++    template <typename Params>
++    bool Transfer(const Params& src, const Params& dst, bool& changed) {
++        if (!dst.addr || !src.addr || !src.is_tiled || dst.is_tiled) return false;
++        const bool top = std::find(upper.begin(), upper.end(), dst.addr) != upper.end();
++        const bool bottom = !top && dst.width == width && dst.height == height &&
++            std::find(lower.begin(), lower.end(), dst.addr) != lower.end();
++        if (!top && !bottom) return false;
++        Target* free_slot = nullptr;
++        for (auto& item : recent) {
++            if (!item.addr) free_slot = &item;
++            if (item.addr != src.addr) continue;
++            if (top || item.stride != src.stride || item.height != src.height ||
++                item.format != static_cast<u32>(src.pixel_format)) {
++                changed |= !item.shared;
++                item.shared = true;
++            }
++            item.age = 0;
++            return bottom;
++        }
++        if (free_slot) {
++            *free_slot = {src.addr, src.stride, src.height, static_cast<u32>(src.pixel_format),
++                          0, top};
++            changed = true;
++        }
++        return bottom;
++    }
++    template <typename Params>
++    bool Matches(const Params& color) const {
++        for (const auto& t : recent) {
++            if (t.addr && !t.shared && t.addr == color.addr && t.stride == color.stride &&
++                t.height == color.height && t.format == static_cast<u32>(color.pixel_format))
++                return true;
++        }
++        return false;
++    }
++};
++} // namespace PeelGL
+--- a/src/video_core/rasterizer_cache/rasterizer_cache.h
++++ b/src/video_core/rasterizer_cache/rasterizer_cache.h
+@@ -163,6 +163,7 @@
+ 
+ template <class T>
+ void RasterizerCache<T>::TickFrame() {
++    if (PeelGL::BottomScale() && bottom_targets.Tick()) last_target.valid = false;
+     // What was looked up holds for a frame at the most: a texture whose replacement was
+     // still being loaded is looked at again
+     surface_set_epoch++;
+@@ -543,8 +544,19 @@
+     // filter up. A tiled one, which the game samples again, is guest size as at 1x.
+     dst_params.reduced_scale = !native_copy && !dst_params.is_tiled && input.reduced_scale;
+ 
+-    const auto match =
+-        native_copy || dst_params.reduced_scale ? ScaleMatch::Exact : ScaleMatch::Upscale;
++    bool changed = false;
++    const bool lower = PeelGL::BottomScale() && sample_count == 1 &&
++                       !config.crop_input_lines &&
++                       bottom_targets.Transfer(src_params, dst_params, changed);
++    if (changed) {
++        last_target.valid = false;
++        ++surface_set_epoch;
++    }
++    if (lower) {
++        PeelGL::ApplyBottomScale(dst_params, PeelGL::BottomScale());
++    }
++    const auto match = native_copy || dst_params.reduced_scale || lower
++                           ? ScaleMatch::Exact : ScaleMatch::Upscale;
+     const auto [dst_surface_id, dst_rect] = GetSurfaceSubRect(dst_params, match, false);
+     if (!dst_surface_id) {
+         return false;
+@@ -719,6 +731,8 @@
+     // A surface takes on the scale of what it is filled from, except a shadow map that is
+     // kept small on purpose: that one is filled by shrinking
+     if (((src_scale > dst_scale) || (src_sample_count > dst_sample_count)) &&
++        !(PeelGL::BottomScale() && dst_sample_count == 1 && src_sample_count == 1 &&
++          (bottom_targets.IsOutput(dst_surface.addr) || bottom_targets.Matches(dst_surface))) &&
+         !IsNativeScaleShadowMap(dst_surface) &&
+         !(dst_scale.IsNative() && IsNativeDownscale(dst_surface))) {
+         dst_surface.ScaleUp(src_scale, src_sample_count);
+@@ -1182,6 +1196,12 @@
+                                 shadow_rendering);
+     }
+ 
++    if (PeelGL::BottomScale() && using_color_fb && !shadow_rendering && sample_count == 1 &&
++        bottom_targets.Matches(color_params)) {
++        PeelGL::ApplyBottomScale(color_params, PeelGL::BottomScale());
++        PeelGL::ApplyBottomScale(depth_params, PeelGL::BottomScale());
++    }
++
+     auto color_vp_interval = color_params.GetSubRectInterval(viewport_clamped);
+     auto depth_vp_interval = depth_params.GetSubRectInterval(viewport_clamped);
+ 
+@@ -1629,6 +1649,14 @@
+                 match_interval = surface_interval;
+             };
+ 
++            // Prefer the valid copy over an old higher-resolution image after
++            // a bottom buffer has moved to its dedicated scale.
++            if (PeelGL::BottomScale() && match_scale_type == ScaleMatch::Ignore &&
++                match_id && is_valid != match_valid && (bottom_targets.IsOutput(params.addr) ||
++                                            bottom_targets.Matches(params))) {
++                if (is_valid) UpdateMatch();
++                return;
++            }
+             if (surface.res_scale > match_scale) {
+                 UpdateMatch();
+                 return;
+@@ -2353,7 +2381,9 @@
+         const Common::ResolutionScale res_scale = src_surface.res_scale;
+         const u8 sample_count = src_surface.sample_count;
+         if (res_scale > surface.res_scale &&
+-            (IsNativeScaleShadowMap(surface) ||
++            ((PeelGL::BottomScale() && (bottom_targets.IsOutput(surface.addr) ||
++                                        bottom_targets.Matches(surface))) ||
++             IsNativeScaleShadowMap(surface) ||
+              (surface.res_scale.IsNative() && IsNativeDownscale(surface)))) {
+             return false;
+         }
+@@ -2445,6 +2475,7 @@
+ 
+ template <class T>
+ void RasterizerCache<T>::ClearAll(bool flush) {
++    bottom_targets = {};
+     native_downscales.clear();
+     last_target.valid = false;
+     const auto flush_interval = PageMap::interval_type::right_open(0x0, 0xFFFFFFFF);
+--- a/src/video_core/rasterizer_cache/rasterizer_cache_base.h
++++ b/src/video_core/rasterizer_cache/rasterizer_cache_base.h
+@@ -4,6 +4,7 @@
+ 
+ #pragma once
+ 
++#include "video_core/rasterizer_cache/peel_bottom.h"
+ #include <array>
+ #include <functional>
+ #include <list>
+@@ -88,6 +89,14 @@
+     /// Notify the cache that a new frame has been queued
+     void TickFrame();
+ 
++    template <typename Config>
++    void SetScreens(const Config& top, const Config& bottom) {
++        if (PeelGL::BottomScale() && bottom_targets.SetScreens(top, bottom)) {
++            last_target.valid = false;
++            ++surface_set_epoch;
++        }
++    }
++
+     /// Perform hardware accelerated texture copy according to the provided configuration
+     bool AccelerateTextureCopy(const Pica::DisplayTransferConfig& config);
+ 
+@@ -416,6 +425,7 @@
+         u32 depth_level{};
+         Common::Rectangle<u32> fb_rect{};
+     };
++    PeelGL::BottomTargets bottom_targets;
+     LastTarget last_target;
+ 
+     /// Counts the surfaces that come and go, what else decides which surface a lookup finds,
+--- a/src/video_core/renderer_opengl/gl_rasterizer.cpp
++++ b/src/video_core/renderer_opengl/gl_rasterizer.cpp
+@@ -2499,6 +2499,7 @@
+         const char* value = std::getenv("PEEL_NATIVE_TEXTURE_DOWNSCALE");
+         return !value || std::string_view{value} != "0";
+     }();
++    res_cache.SetScreens(pica.regs.framebuffer_config[0], pica.regs.framebuffer_config[1]);
+     return res_cache.AccelerateDisplayTransfer(config, filter_tiled_downscales);
+ }
+ 
+@@ -2554,6 +2555,7 @@
+     screen_info.display_texture = src_surface.Handle();
+     screen_info.display_tick = src_surface.ModificationTick();
+     screen_info.display_reduced = src_surface.reduced_scale;
++    screen_info.display_scale = PeelGL::BottomScale() ? src_surface.res_scale.Factor() : 0.f;
+ 
+     return true;
+ }
+--- a/src/video_core/renderer_opengl/gl_shader_manager.cpp
++++ b/src/video_core/renderer_opengl/gl_shader_manager.cpp
+@@ -2,6 +2,7 @@
+ // Licensed under GPLv2 or any later version
+ // Refer to the misc/licenses/gplv2.txt file included.
+ 
++#include "video_core/peel_gles.h"
+ #include <algorithm>
+ #include <atomic>
+ #include <chrono>
+@@ -207,7 +208,8 @@
+                        DirectFSUniforms(driver) ? "-directfs3" : "",
+                        TevReroundSkip(driver) ? "-reround" : "",
+                        DirectVSUniforms(driver) != 0 ? "-directvs1" : "",
+-                       StraightJumps() ? "-straight" : "");
++                       StraightJumps() ? "-straight" : "") +
++           (PeelGL::Reachable() ? "-reach1" : "") + (PeelGL::VertexW() ? "-vertexw1" : "");
+ }
+ 
+ static u64 GetUniqueIdentifier(const Pica::RegsInternal& regs, const ProgramCode& code) {
+@@ -1279,7 +1281,17 @@
+         }
+     }
+ 
++    u64 skipped_total{}, new_vs_keys{}, new_vs_sources{}, wait_count{}, blocked_us{}, worst_us{}, long_waits{};
+     ~Impl() {
++        if (PeelGL::Metrics()) {
++            std::fprintf(stderr, "peel-gl mode=%d reach=%d w=%d vs_keys=%llu vs_sources=%llu "
++                         "waits=%llu blocked_us=%llu max_us=%llu over16ms=%llu skipped_draws=%llu\n",
++                         int(async_mode), int(PeelGL::Reachable()), int(PeelGL::VertexW()),
++                         (unsigned long long)new_vs_keys, (unsigned long long)new_vs_sources,
++                         (unsigned long long)wait_count, (unsigned long long)blocked_us,
++                         (unsigned long long)worst_us, (unsigned long long)long_waits,
++                         (unsigned long long)skipped_total);
++        }
+         SaveUsage();
+     }
+ 
+@@ -1812,6 +1824,9 @@
+                 async_compiler->Queue(unique_identifier, async_current_vs, async_current_fs,
+                                       accurate_mul);
+             }
++            const bool timed = PeelGL::Metrics() && async_mode >= 2;
++            const auto start = timed ? std::chrono::steady_clock::now()
++                                     : std::chrono::steady_clock::time_point{};
+             if (async_mode == 2 || (async_mode == 3 && !may_skip)) {
+                 async_full_waits++;
+                 async_compiler->WaitFor(unique_identifier);
+@@ -1823,9 +1838,18 @@
+                     TakeCompiled();
+                 }
+             }
++            if (timed) {
++                const u64 us = std::chrono::duration_cast<std::chrono::microseconds>(
++                    std::chrono::steady_clock::now() - start).count();
++                ++wait_count;
++                blocked_us += us;
++                worst_us = std::max(worst_us, us);
++                long_waits += us >= 16667;
++            }
+             handle = FindProgram(unique_identifier);
+             if (handle == 0) {
+                 async_draws_left_out++;
++                ++skipped_total;
+                 return false;
+             }
+         }
+@@ -1963,12 +1987,14 @@
+         const u64 key_hash = config.Hash();
+         auto found = impl->async_vs_by_key.find(key_hash);
+         if (found == impl->async_vs_by_key.end()) {
++            ++impl->new_vs_keys;
+             std::string code = GLSL::GenerateVertexShader(setup, config, extra);
+             AsyncCompiler::Source source;
+             if (!code.empty()) {
+                 const u64 source_hash = Common::ComputeHash64(code.data(), code.size());
+                 auto [known, is_new] = impl->async_vs_by_source.try_emplace(source_hash);
+                 if (is_new) {
++                    ++impl->new_vs_sources;
+                     // (The generator reserves megabytes for it)
+                     code.shrink_to_fit();
+                     known->second = std::make_shared<const std::string>(std::move(code));
+--- a/src/video_core/renderer_opengl/renderer_opengl.cpp
++++ b/src/video_core/renderer_opengl/renderer_opengl.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/peel_gles.h"
+ #include <cstdlib>
+ #include <cstring>
+ // Copyright 2014-2026 Citra Emulator Project / Azahar Emulator Project
+@@ -186,6 +187,10 @@
+ }
+ 
+ RendererOpenGL::~RendererOpenGL() {
++    if (PeelGL::Metrics()) {
++        std::fprintf(stderr, "peel-gl bottom_checks=%llu bottom_reused=%llu\n",
++                     (unsigned long long)bottom_checks, (unsigned long long)bottom_hits);
++    }
+     if (previous_game_frame_fence) {
+         glDeleteSync(previous_game_frame_fence);
+     }
+@@ -270,8 +275,9 @@
+     // PEEL_GL_SKIP_UNCHANGED_PRESENT: a shader or background colour change asked for is a
+     // change of the image (looked at before RenderScreenshot, which can take it up)
+     const bool skip_unchanged = PresentSkip::SkipUnchanged();
+-    const bool settings_pending = skip_unchanged && (settings.shader_update_requested.load() ||
+-                                                     settings.bg_color_update_requested.load());
++    const bool settings_pending = settings.shader_update_requested.load() ||
++                                  settings.bg_color_update_requested.load();
++    if (settings_pending) bottom_valid.fill(false);
+ 
+     PrepareRendertarget();
+     RenderScreenshot();
+@@ -327,6 +333,7 @@
+         frame.fence = nullptr;
+     }
+     if (frame.width != layout.width || frame.height != layout.height || !frame.texture.handle) {
++        bottom_valid[index] = false;
+         frame.texture.Release();
+         frame.texture.Create();
+         frame.texture.Allocate(GL_TEXTURE_2D, 1, GL_RGBA8, layout.width, layout.height);
+@@ -341,9 +348,20 @@
+     state.draw.draw_framebuffer = frame.framebuffer.handle;
+     state.Apply();
+     PassStats::Note(PassStats::Pass::Compose, u64{layout.width} * layout.height);
+-    // (All of it is drawn anew: said so, the host GPU need not fetch what the image held)
+-    glClear(GL_COLOR_BUFFER_BIT);
+-    DrawScreens(layout, false);
++    // Each presentation texture has its own history. Only keep a disjoint,
++    // opaque bottom layer with a known modification tick in this very slot.
++    ComposeKey lower{};
++    const bool eligible = PeelGL::Reuse() && !settings_pending &&
++        layout.render_3d_mode == Settings::StereoRenderOption::Off &&
++        !Settings::values.swap_screen.GetValue() && PeelGL::Disjoint(layout) &&
++        MakeComposeKey(layout, lower, true);
++    const bool reuse = PeelGL::KeepLayer(bottom_keys[index], bottom_valid[index], lower, eligible);
++    if (PeelGL::Metrics()) {
++        bottom_checks += eligible;
++        bottom_hits += reuse;
++    }
++    if (!reuse) glClear(GL_COLOR_BUFFER_BIT);
++    DrawScreens(layout, false, reuse);
+     const s64 tl_sync_start = VideoCore::Timeline::Enabled() ? VideoCore::Timeline::Now() : 0;
+     const int nodrain_mode = PeelSwitch::ComposeNoDrain();
+     const auto nd_start = nodrain_mode != 0 ? std::chrono::steady_clock::now()
+@@ -504,12 +522,13 @@
+ }
+ 
+ bool RendererOpenGL::MakeComposeKey(const Layout::FramebufferLayout& layout,
+-                                    ComposeKey& key) {
++                                    ComposeKey& key, bool lower_only) {
+     // (Compared byte for byte: padding zeroed, and a float that is not bit for bit the same
+     // counts as a change)
+     std::memset(&key, 0, sizeof(key));
+     for (std::size_t i = 0; i < screen_infos.size(); i++) {
+         const ScreenInfo& info = screen_infos[i];
++        if (lower_only && i != 2) continue;
+         if (info.display_tick == 0) {
+             return false; // loaded from memory (or a colour fill): taken as changed
+         }
+@@ -520,6 +539,7 @@
+         screen.top = info.display_texcoords.top;
+         screen.right = info.display_texcoords.right;
+         screen.bottom = info.display_texcoords.bottom;
++        screen.display_scale = info.display_scale;
+         screen.width = info.texture.width;
+         screen.height = info.texture.height;
+         screen.format = static_cast<u32>(info.texture.format);
+@@ -711,6 +731,7 @@
+         screen_info.display_texcoords = Common::Rectangle<f32>(0.f, 0.f, 1.f, 1.f);
+         screen_info.display_tick = 0; // (loaded anew: never the same)
+         screen_info.display_reduced = false;
++        screen_info.display_scale = 0.f;
+ 
+         rasterizer.FlushRegion(framebuffer_addr, framebuffer.stride * framebuffer.height);
+ 
+@@ -1013,7 +1034,8 @@
+ 
+     // Host texels per guest pixel of the image shown, which SGSR steps by
+     const float scale_factor =
+-        GetResolutionScaleFactor().Factor() * (screen_info.display_reduced ? 0.75f : 1.f);
++        (screen_info.display_scale ? screen_info.display_scale : GetResolutionScaleFactor().Factor()) *
++        (screen_info.display_reduced ? 0.75f : 1.f);
+     const bool sgsr = uniform_sgsr_enabled >= 0 &&
+                       (&screen_info != &screen_infos[2] ||
+                        Settings::values.screen_upscaling_bottom.GetValue());
+@@ -1121,7 +1143,7 @@
+ /**
+  * Draws the emulated screens to the emulator window.
+  */
+-void RendererOpenGL::DrawScreens(const Layout::FramebufferLayout& layout, bool flipped) {
++void RendererOpenGL::DrawScreens(const Layout::FramebufferLayout& layout, bool flipped, bool reuse) {
+     screen_quad_next = 0;
+     if (settings.bg_color_update_requested.exchange(false)) {
+         // Update background color before drawing
+@@ -1140,7 +1162,7 @@
+     const auto& bottom_screen = layout.bottom_screen;
+ 
+     glViewport(0, 0, layout.width, layout.height);
+-    if (render_window.NeedsClearing()) {
++    if (!reuse && render_window.NeedsClearing()) {
+         glClear(GL_COLOR_BUFFER_BIT);
+     }
+ 
+@@ -1166,8 +1188,10 @@
+     if (!Settings::values.swap_screen.GetValue()) {
+         DrawTopScreen(layout, top_screen);
+         glUniform1i(uniform_layer, 0);
+-        ApplySecondLayerOpacity(layout.bottom_opacity);
+-        DrawBottomScreen(layout, bottom_screen);
++        if (!reuse) {
++            ApplySecondLayerOpacity(layout.bottom_opacity);
++            DrawBottomScreen(layout, bottom_screen);
++        }
+     } else {
+         DrawBottomScreen(layout, bottom_screen);
+         glUniform1i(uniform_layer, 0);
+--- a/src/video_core/renderer_opengl/renderer_opengl.h
++++ b/src/video_core/renderer_opengl/renderer_opengl.h
+@@ -43,6 +43,7 @@
+     u64 display_tick{};
+     /// The image shown has three quarters of the resolution scale (0.75x)
+     bool display_reduced{};
++    float display_scale{};
+ };
+ 
+ class RendererOpenGL : public VideoCore::RendererBase {
+@@ -74,7 +75,7 @@
+     void ConfigureFramebufferTexture(TextureInfo& texture,
+                                      const Pica::FramebufferConfig& framebuffer,
+                                      const Pica::ColorFill& color_fill);
+-    void DrawScreens(const Layout::FramebufferLayout& layout, bool flipped);
++    void DrawScreens(const Layout::FramebufferLayout& layout, bool flipped, bool reuse = false);
+     void ApplySecondLayerOpacity(float opacity = 1.0f);
+     void ResetSecondLayerOpacity();
+     void DrawBottomScreen(const Layout::FramebufferLayout& layout,
+@@ -168,6 +169,7 @@
+             u64 tick;
+             float left, top, right, bottom;
+             u32 width, height;
++            float display_scale;
+             u32 format;
+         };
+         std::array<Screen, 3> screens;
+@@ -180,7 +182,10 @@
+         float scale;
+         GLuint shader;
+     };
+-    bool MakeComposeKey(const Layout::FramebufferLayout& layout, ComposeKey& key);
++    bool MakeComposeKey(const Layout::FramebufferLayout& layout, ComposeKey& key, bool lower_only = false);
++    std::array<ComposeKey, 3> bottom_keys{};
++    std::array<bool, 3> bottom_valid{};
++    u64 bottom_hits{}, bottom_checks{};
+     ComposeKey last_compose_key{};
+     bool last_compose_key_valid{};
+     int last_compose_index{-1};
+--- a/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
++++ b/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
+@@ -2,10 +2,12 @@
+ // Licensed under GPLv3 or any later version
+ // Refer to the LICENSE.txt file included.
+ 
++#include "video_core/peel_gles.h"
+ #include <cstddef>
+ #include "common/trace_markers.h"
+ #include "video_core/shader/generator/shader_uniforms.h"
+ #include "video_core/shader/generator/glsl_fs_shader_gen.h"
++#include "video_core/shader/generator/shader_gen.h"
+ 
+ namespace Pica::Shader::Generator::GLSL {
+ 
+@@ -320,6 +322,15 @@
+         out += "float depth = gl_FragCoord.z;\n";
+         return;
+     }
++    if (PeelGL::VertexW() && !profile.is_vulkan &&
++        config.framebuffer.depthmap_enable == RasterizerRegs::DepthBuffering::WBuffering) {
++        // With W-buffering the depth is (z / w * scale + offset) * w = z * scale + offset * w,
++        // linear in the clip coordinates: the vertex stage works it out at the vertices and it
++        // comes here interpolated with perspective, which is the same number without a
++        // division for every fragment.
++        out += "float depth = w_depth;\n";
++        return;
++    }
+     if (profile.has_minus_one_to_one_range) {
+         out += "float z_over_w = -2.0 * gl_FragCoord.z + 1.0;\n";
+     } else {
+@@ -1481,6 +1492,15 @@
+         define_input("vec4 normquat", Semantic::Normquat);
+     }
+     define_input("vec3 view", Semantic::View);
++    if (PeelGL::VertexW() && !profile.is_vulkan &&
++        config.framebuffer.depthmap_enable == RasterizerRegs::DepthBuffering::WBuffering &&
++        !config.framebuffer.depth_from_viewport) {
++        // (ATTRIBUTE_W_DEPTH, see WriteDepth)
++        if (profile.has_separable_shaders) {
++            out += fmt::format("layout (location = {}) ", static_cast<u32>(ATTRIBUTE_W_DEPTH));
++        }
++        out += "in highp float w_depth;\n";
++    }
+ 
+     // Output attributes
+     out += "layout (location = 0) out vec4 color;\n\n";
+--- a/src/video_core/shader/generator/glsl_shader_gen.cpp
++++ b/src/video_core/shader/generator/glsl_shader_gen.cpp
+@@ -2,6 +2,7 @@
+ // Licensed under GPLv3 or any later version
+ // Refer to the LICENSE.txt file included.
+ 
++#include "video_core/peel_gles.h"
+ #include <algorithm>
+ #include <string_view>
+ #include <fmt/format.h>
+@@ -36,6 +37,8 @@
+ #endif
+     bool enable_clip1;
+     bool flip_viewport;
++    float peel_depth_scale;
++    float peel_depth_offset;
+     vec4 clip_coef;
+ )"
+ #ifdef ENABLE_FREECAM
+@@ -101,6 +104,12 @@
+     return out;
+ }
+ 
++/// The depth of the PICA with W-buffering at the vertex (ATTRIBUTE_W_DEPTH), from its position as
++/// the PICA has it. Every vertex stage gives it; a fragment shader takes it where the draw has
++/// W-buffering.
++constexpr std::string_view WDepthOutput =
++    "    w_depth = vtx_pos.z * peel_depth_scale + peel_depth_offset * vtx_pos.w;\n";
++
+ static std::string PositionOutput(bool wide) {
+     std::string position = "vec4(vtx_pos.x, vtx_pos.y, -vtx_pos.z, vtx_pos.w)";
+ #ifdef ENABLE_FREECAM
+@@ -130,6 +139,9 @@
+     append_variable("float texcoord0_w", ATTRIBUTE_TEXCOORD0_W);
+     append_variable("vec4 normquat", ATTRIBUTE_NORMQUAT);
+     append_variable("vec3 view", ATTRIBUTE_VIEW);
++    if (PeelGL::VertexW()) {
++        append_variable("highp float w_depth", ATTRIBUTE_W_DEPTH);
++    }
+ 
+     if (is_output && separable_shader) {
+         // gl_PerVertex redeclaration is required for separate shader object
+@@ -185,6 +197,7 @@
+         vtx_pos.y = -vtx_pos.y;
+     }
+ )";
++    if (PeelGL::VertexW()) out += WDepthOutput;
+     out += PositionOutput(wide);
+     if (use_clip_planes) {
+         out += R"(
+@@ -352,6 +365,7 @@
+         out += "    if (flip_viewport) {\n";
+         out += "        vtx_pos.y = -vtx_pos.y;\n";
+         out += "    }\n";
++        if (PeelGL::VertexW()) out += WDepthOutput;
+         out += PositionOutput(wide);
+         if (extra.use_clip_planes) {
+             out += "    gl_ClipDistance[0] = -vtx_pos.z;\n"; // fixed PICA clipping plane z <= 0
+@@ -460,6 +474,7 @@
+     out += "    if (flip_viewport) {\n";
+     out += "        vtx_pos.y = -vtx_pos.y;\n";
+     out += "    }\n";
++    if (PeelGL::VertexW()) out += WDepthOutput;
+     out += PositionOutput(true);
+     if (extra.use_clip_planes) {
+         out += "    gl_ClipDistance[0] = -vtx_pos.z;\n"; // fixed PICA clipping plane z <= 0
+--- a/src/video_core/shader/generator/shader_gen.cpp
++++ b/src/video_core/shader/generator/shader_gen.cpp
+@@ -2,6 +2,7 @@
+ // Licensed under GPLv2 or any later version
+ // Refer to the misc/licenses/gplv2.txt file included.
+ 
++#include "video_core/peel_gles.h"
+ #include <cstdlib>
+ #include "common/bit_set.h"
+ #include "common/logging/log.h"
+@@ -66,16 +67,23 @@
+ 
+ void PicaVSConfigState::Init(const Pica::RegsInternal& regs, Pica::ShaderSetup& setup) {
+     setup.DoProgramCodeFixup();
+-    program_hash = setup.GetProgramCodeHash();
+-    swizzle_hash = setup.GetSwizzleDataHash();
+     main_offset = regs.vs.main_offset;
++    if (PeelGL::Reachable()) {
++        const auto reached = setup.GetReached(main_offset);
++        program_hash = reached.code_hash;
++        swizzle_hash = reached.swizzle_hash;
++    } else {
++        program_hash = setup.GetProgramCodeHash();
++        swizzle_hash = setup.GetSwizzleDataHash();
++    }
+ 
+     bool_uniform_mask = 0;
+     bool_uniform_values = 0;
+     if (SpecializesBoolUniforms() &&
+         !(Common::TraceMarkers::Experiments() & Common::TraceMarkers::GenericVertexShaders)) {
+-        const auto bools =
+-            setup.GetBoolSpecialization(static_cast<u16>(regs.vs.bool_uniforms.Value()));
++        const u16 bits = static_cast<u16>(regs.vs.bool_uniforms.Value());
++        const auto bools = PeelGL::Reachable() ? setup.GetBoolSpecialization(bits, main_offset)
++                                              : setup.GetBoolSpecialization(bits);
+         bool_uniform_mask = bools.mask;
+         bool_uniform_values = bools.values;
+     }
+--- a/src/video_core/shader/generator/shader_gen.h
++++ b/src/video_core/shader/generator/shader_gen.h
+@@ -33,6 +33,11 @@
+     ATTRIBUTE_TEXCOORD0_W,
+     ATTRIBUTE_NORMQUAT,
+     ATTRIBUTE_VIEW,
++    /// An output of the vertex stage only (no vertex attribute): the PICA's depth with
++    /// W-buffering at the vertex, z * scale + offset * w. Interpolated with perspective, as
++    /// every output is, it is that depth at the fragment, which the fragment shader would
++    /// otherwise work out from the rasterizer's depth with a division for every fragment.
++    ATTRIBUTE_W_DEPTH,
+ };
+ 
+ enum class AttribLoadFlags : u32 {
+--- a/src/video_core/shader/generator/shader_uniforms.h
++++ b/src/video_core/shader/generator/shader_uniforms.h
+@@ -82,6 +82,11 @@
+ struct VSUniformData {
+     u32 enable_clip1;
+     u32 flip_viewport;
++    /// The PICA's depth mapping, for the geometry shader of a draw with W-buffering (see
++    /// ExtraFixedGSConfig). In what was padding before clip_coef: a shader that does not
++    /// declare them finds everything else where it was.
++    float depth_scale;
++    float depth_offset;
+     alignas(16) Common::Vec4f clip_coef;
+ #ifdef ENABLE_FREECAM
+     alignas(16) std::array<Common::Vec4f, 4> freecam_matrix{

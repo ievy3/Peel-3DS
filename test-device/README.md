@@ -1,10 +1,10 @@
-# Peel 3DS · v0.1.0 · BananaOS
+# Peel 3DS · v0.1.1 · BananaOS
 
-This pre-release targets the RG DS Plus running stock BananaOS 0.7.0. It is a manual installation for testing ahead of Store submission. The ZIP contains the r20 frontend, modified Azahar RF core, patched Mesa, a standalone picker and a small 3DSX input test. It contains no commercial games.
+This release targets the RG DS Plus running stock BananaOS 0.7.0. Install it manually from the ZIP. The ZIP contains the r22.1 frontend, modified Azahar RF core, patched Mesa, a standalone picker and a small 3DSX input test. It contains no commercial games.
 
 ## Try it on a handheld
 
-1. Back up any existing `peel` and `3ds-dev` data on the system card. The r20 launcher reuses existing saves, settings and caches.
+1. Back up any existing `peel` and `3ds-dev` data on the system card. The r22.1 launcher reuses existing saves, settings and caches.
 2. With the device off, extract the ZIP into the root of the **data partition** on the first card. Merge the `store` folder with the existing one. Keep all other apps. The tile should be at `store/tiles/Peel 3DS.sh`.
 3. Optionally place your own decrypted games or homebrew in `roms/3ds` on either card. The picker scans that folder and up to seven levels of subfolders when it opens. It ignores hidden files, symlinks and Pocket Native scripts.
 4. Open **Apps → Peel 3DS**. Use the D-pad to move through the grid, L/R to change tabs, Y to mark a favorite, X to open settings, A or Start to play and B to exit. With no games on the card, **Test controls** opens the bundled 3DSX test. The top screen counts A presses and the lower screen reports touch coordinates. Use **Quit game** or F + Start to return to the picker after a normal game exit. B in the unfiltered game list closes Peel.
@@ -26,38 +26,44 @@ Only visible games are opened for artwork. Peel uses the embedded SMDH icon, the
 
 Press **X** in the game list, then **R** twice to open **System → Interface language**. Choose System Default, English, 한국어, 简体中文 or 繁體中文. The library switches immediately. The pause menu uses the same choice the next time a game starts. Press X on the language row to follow BananaOS again. This setting is app-wide and stored only in `peel/settings.conf`. The separate **3DS language** row controls supported games.
 
-In the game list press **X** for the defaults. Press **Y** there to edit only the highlighted game. Use L/R or tap the page arrows to switch between Quick settings, Graphics, System and Controls. Use Up/Down to select a row and Left/Right or A to change it. Each change is saved immediately. Press X on a row to reset it, or B to return to the list.
+In the game list press **X** for the defaults. Press **Y** there to edit only the highlighted game. Use L/R or tap the page arrows to switch between Quick settings, Graphics, System, Controls and Graphics & mods. Use Up/Down to select a row and Left/Right or A to change it. Each change is saved immediately. Press X on a row to reset it, or B to return to the list.
 
 - **Internal resolution** changes 3D rendering from 0.75× to 2× in 0.25× steps. The bundled core starts at 1×. **Top screen fit** changes only how the image fills the panel.
 - **Upscaling** applies SGSR to the rendered image. **Auto frame skip**, **frame generation** and **FPS counter** are separate switches.
 - **Graphics** includes SGSR sharpness, texture sampling, 30 FPS pacing, shader compilation, accurate multiplication and the shared driver cache limit.
 - **System** includes console language, region, model and emulated CPU clock. **Controls** includes right stick mode, dead zone and microphone noise.
-- The r20 defaults keep automatic frame skipping on and render pacing on Auto. Skipping can improve emulation speed at the cost of fewer distinct images. Frame generation stays off. Existing overrides take priority.
+- The r22.1 defaults turn accurate multiplication and mods off, set the Mesa shader cache limit to 2 GB, keep automatic frame skipping on and render pacing on Auto. Skipping can improve emulation speed at the cost of fewer distinct images. Frame generation stays off. Existing overrides take priority.
 - Game settings take effect on launch. While playing, F opens the existing pause menu, F + L3 cycles the top screen fit and F + Y toggles the FPS counter.
 
-Defaults are stored in `peel/settings.conf`, outside the app installation. Per-game overrides in `peel/games/` are keyed by SD slot and relative file path. Renaming a file or changing slots gives it a new profile. An asterisk marks an override. Resetting a game row restores inheritance from the defaults. Resetting a global row removes the override and lets the original system or runtime setting apply. The app never edits BananaOS settings.
+Open **Graphics & mods** with **X → L** in the library or **F → X** during play. The five graphics rows share `peel-gles.cfg` in the active save directory. The bottom scale follows internal resolution or uses 0.75×, 1×, 1.25×, 1.5× or 2×. Mod choices use the title ID and the same `.active` file as the pause menu. X resets a row. The scope of each row on this page is fixed. See the [user guide](../docs/guide.md#graphics-and-mod-profiles) for the folder structure.
+
+The library synthesizes three 48 kHz cues for navigation, selection and back. BananaOS `sounds = off` silences them. The ALSA stream closes before gameplay.
+
+Other defaults are stored in `peel/settings.conf`, outside the app installation. Per-game overrides in `peel/games/` are keyed by SD slot and relative file path. Renaming a file or changing slots gives it a new profile. An asterisk marks an override. Resetting a game row restores inheritance from the defaults. Resetting a global row removes the override and lets the original system or runtime setting apply. The app never edits BananaOS settings.
 
 ## Build from pinned inputs
 
-Use Linux with Bash, Python 3, pkg-config, an AArch64 C++17 cross compiler, arm64 development packages for FreeType, libdrm, libpng and static libzstd, and devkitPro's 3DS toolchain with libctru and 3dsxtool. The default compiler and pkg-config paths follow Debian multiarch. Override `CXX`, `PKG_CONFIG_LIBDIR` and `DEVKITPRO` if needed.
+Download the [v0.1.1 source archive](https://github.com/ievy3/Peel-3DS/releases/download/v0.1.1/Peel-3DS-v0.1.1-source.tar.gz) and keep the original [v0.1.0 installation ZIP](https://github.com/ievy3/Peel-3DS/releases/download/v0.1.0/Peel-3DS-v0.1.0-BananaOS-aarch64.zip) for the unchanged Mesa driver, test homebrew, artwork, fonts and Store files. The packaging tool checks its SHA-256. The archive contains the patched core, vendored dependencies, Zest, game frontend, standalone library, selected BananaLinux files and packaging scripts. The [source guide](../THIRD_PARTY.md) links the Mesa source chain.
 
-- Get `peel-8.6-runtime.tar.gz` from [PeeledOS v8.6](https://github.com/ievy3/PeeledOS/releases/tag/v8.6). The build checks its SHA-256 and verifies the frontend, core and Mesa against the included manifest. See the [r20 source changes and build scripts](https://github.com/ievy3/PeeledOS/releases/download/v8.6/peel-8.6-source.tar.gz) and [source history](https://github.com/ievy3/PeeledOS/tree/v8.6/tools/peeledos/v8.6) for the core, frontend and Mesa.
-- Use [BananaLinux v0.7.0](https://github.com/Bananalinux/BananaLinux/tree/4df49ae946516692c83afaf2ac7fa9eef74c97d3) for the panel, input, colour and text rendering sources. Its license is included alongside the r20 notices.
-
-From the repository root run
+On Ubuntu 24.04 use Bash, Python 3, unzip, CMake, Ninja, pkg-config, GCC 13 AArch64 cross compilers, AArch64 ALSA, libdrm, libpng, FreeType and static zstd development libraries, and the Mesa 26.3.1 source directory with its include folder. Extract the source into an empty directory. From this repository run
 
 ```sh
-bash test-device/build.sh /path/to/peel-8.6-runtime.tar.gz /path/to/BananaLinux Peel-3DS-v0.1.0-BananaOS-aarch64.zip
+bash test-device/build.sh /path/to/Peel-3DS-v0.1.0-BananaOS-aarch64.zip /path/to/extracted-source /path/to/mesa-26.3.1 ../Peel-3DS-v0.1.1-BananaOS-aarch64.zip
 ```
 
-The adapted SMDH reader comes from the [v8.6 frontend](https://github.com/ievy3/PeeledOS/blob/883cfc88/ui/src/rom3ds_icon.cpp). The Korean UI uses a static subset of Noto Sans KR at weight 600. The build copies the notices under `vendor/` to `store/apps/peel3ds/runtime/licenses/`. The [source and credits guide](../THIRD_PARTY.md) lists all runtime source archives in order. Builds from this branch include the [supplemental notices](vendor/THIRD-PARTY-NOTICES.txt) and correct the original manifest’s `core_upstream` attribution. The published v0.1.0 ZIP is unchanged.
+The script builds the binaries, runs the launcher checks and writes a new ZIP. Choose an unused output path. From the extracted tree, use `python3 r22/build.py --check-only` to verify sources. For the optional QEMU and EGL tests, see the commands in `r22/README.md`. To check the menu and sound synthesis on Linux with host ALSA development headers, run
+
+```sh
+g++ -std=c++17 -Istandalone r22/menu-test.cpp -lasound -pthread -o menu-test
+./menu-test "$(mktemp -d)/new"
+```
 
 ## Verify the handoff
 
 An optional integration test uses a **disposable stock QEMU fixture** with files named `Image`, `card.img` and `ssh-key`. The fixture needs a configured 0.7.0 data partition with no games, root SSH access using that key and two virtual outputs. The test uses snapshot mode, installs the ZIP inside the VM, runs the stock Store launcher and drives the picker through virtual key presses. It writes screen captures and logs to a temporary directory.
 
 ```sh
-bash test-device/smoke-vm.sh /path/to/qemu-stock Peel-3DS-v0.1.0-BananaOS-aarch64.zip
+bash test-device/smoke-vm.sh /path/to/qemu-stock Peel-3DS-v0.1.1-BananaOS-aarch64.zip
 ```
 
-A simulated normal game exit tests return to the picker and checks the active r20 environment. The test restores the real runtime and ends at the expected graphics initialization failure on virtio-gpu. Confirm rendering, audio, controls, saves and long sessions on real RG DS Plus hardware before release.
+A simulated normal game exit tests return to the picker and checks the active r22.1 environment. The test restores the real runtime and ends at the expected graphics initialization failure on virtio-gpu. Confirm rendering, audio, controls, saves and long sessions on real RG DS Plus hardware before release.

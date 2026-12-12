@@ -13,10 +13,10 @@
 
 <p align="center">A standalone, dual-screen Nintendo 3DS emulator with a core and graphics driver tuned for the RG DS Plus.</p>
 
-<p align="center"><a href="https://github.com/ievy3/Peel-3DS/releases/tag/v0.1.0"><strong>v0.1.0 · Pre-release</strong></a> · Manual installation on BananaOS 0.7.0</p>
+<p align="center"><a href="https://github.com/ievy3/Peel-3DS/releases/tag/v0.1.1"><strong>v0.1.1 · Release</strong></a> · Manual installation on BananaOS 0.7.0</p>
 
 <p align="center">
-  <a href="https://github.com/ievy3/Peel-3DS/releases/download/v0.1.0/Peel-3DS-v0.1.0-BananaOS-aarch64.zip"><strong>Download ZIP · AArch64 · 25.9 MiB</strong></a> · <a href="#install-on-bananaos-070">Install</a> · <a href="THIRD_PARTY.md">Credits and sources</a>
+  <a href="https://github.com/ievy3/Peel-3DS/releases/download/v0.1.1/Peel-3DS-v0.1.1-BananaOS-aarch64.zip"><strong>Download ZIP · AArch64 · 25.9 MiB</strong></a> · <a href="#install-on-bananaos-070">Install</a> · <a href="THIRD_PARTY.md">Credits and sources</a>
 </p>
 
 <p align="center">
@@ -26,11 +26,22 @@
 
 <sub>Game library and quick settings on stock BananaOS 0.7.0 in QEMU. The library shows the bundled input test.</sub>
 
+## New in v0.1.1
+
+Peel 3DS is now the home of Peel development. Development of the [PeeledOS firmware](https://github.com/ievy3/PeeledOS) has ended. This ZIP installs the standalone app on BananaOS 0.7.0.
+
+- Peel plays short sounds for moving, selecting and going back. It follows the BananaOS menu sounds setting.
+- **Graphics & mods** opens with **X → L** in the library or **F → X** while playing. Select a bottom-screen scale from 0.75× to 2× or follow the main resolution. Save in-game and relaunch to apply changes.
+- **Peel r22.1** adds vertex shader deduplication, vertex-stage W depth and reuse of unchanged bottom layers. First visits can still cause long pauses while shaders compile.
+- **Defaults** are accurate multiplication off, mods off and a 2 GB driver cache limit. Existing choices take priority.
+
+[Graphics and mod profiles](docs/guide.md#graphics-and-mod-profiles) · [Runtime source bundle](https://github.com/ievy3/Peel-3DS/releases/download/v0.1.1/Peel-3DS-v0.1.1-source.tar.gz)
+
 ## What makes Peel different?
 
 - **Dual-screen library.** Browse games on the top screen. Use the touchscreen to launch a game or mark a favorite.
 - **Per-game settings.** Set the resolution, top-screen fit and upscaling for each title.
-- **RG DS Plus optimizations.** The Peel r20 core and patched Mesa driver reuse shaders and reduce CPU–GPU copies on the Mali-G52. Only Peel loads the bundled driver.
+- **RG DS Plus optimizations.** The Peel r22.1 core and patched Mesa driver reuse shaders and reduce CPU–GPU copies on the Mali-G52. Only Peel loads the bundled driver.
 - **Frame skipping and interpolation.** Automatic frame skipping can help a slow game keep up. Optional Zest Light interpolation smooths top-screen motion without changing game speed.
 
 [Core and driver changes · r1–r20 history and measurements](docs/r20.md)
@@ -39,7 +50,7 @@
 
 On **RG DS Plus**, testing covered menus and short game sessions. **RG DS** support is experimental. Only the 640×480 layout has been checked in software.
 
-1. Download the [v0.1.0 ZIP](https://github.com/ievy3/Peel-3DS/releases/download/v0.1.0/Peel-3DS-v0.1.0-BananaOS-aarch64.zip). If you already have RC3, you have the same build.
+1. Download the [v0.1.1 ZIP](https://github.com/ievy3/Peel-3DS/releases/download/v0.1.1/Peel-3DS-v0.1.1-BananaOS-aarch64.zip). Replace the previous app files when upgrading from v0.1.0 or RC3.
 2. Power off the handheld and remove the first SD card. Back up `peel/` and `3ds-dev/` if present.
 3. Extract the ZIP to the **root of the first card’s data partition**. Merge `store/` with the existing folder, keeping other apps. Check for `store/tiles/Peel 3DS.sh`.
 4. Put your own decrypted games or homebrew in `roms/3ds/` on either card. The ZIP contains no commercial games or console keys.
@@ -51,7 +62,7 @@ On **RG DS Plus**, testing covered menus and short game sessions. **RG DS** supp
 <summary>Verify the installation ZIP · SHA-256</summary>
 
 ```text
-67aed5d08e4b8726b73de32de7618e2a9dad2c15bf5ceb9636e08f3253967b5e
+a6393b4c992c33332d14e349480588841ef2358d665eed20670a55062f0d3544
 ```
 
 </details>
@@ -60,6 +71,7 @@ On **RG DS Plus**, testing covered menus and short game sessions. **RG DS** supp
 
 | Where | Buttons | Action |
 | --- | --- | --- |
+| While paused | **X** | Graphics and mods |
 | Library | **Select** | Search the current tab |
 | Library | **X**, then **Y** | Open defaults, then switch to the selected game’s settings |
 | In game | **F** | Pause and open the menu |

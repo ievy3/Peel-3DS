@@ -1,0 +1,35 @@
+Source: https://github.com/rfandango/azahar-rf/commit/414db5921f105e86b3ad21b09ddc81eab4cc6a4f
+Peel r21, modified 2026-12-12. See README.md for scope and licenses.
+
+--- a/src/core/hle/kernel/thread.cpp
++++ b/src/core/hle/kernel/thread.cpp
+@@ -15,6 +15,7 @@
+ #include "common/logging/log.h"
+ #include "common/serialization/boost_flat_set.h"
+ #include "common/settings.h"
++#include "common/trace_markers.h"
+ #include "core/arm/arm_interface.h"
+ #include "core/arm/skyeye_common/armstate.h"
+ #include "core/core.h"
+@@ -547,6 +548,21 @@
+         return;
+     }
+ 
++    // The thread that ran goes on (PopNextReadyThread gives the current one back only while it
++    // is running). Every round of the cores comes through here for each of them, tens of
++    // thousands of times a second in some games, and a switch from a thread to itself saved its
++    // whole context, queued the thread, took it out of the queue again and loaded the context
++    // back. What a switch does besides is still done: the exclusive monitor is cleared, the
++    // time the thread last ran is noted, and a wake-up still outstanding for it is cancelled.
++    if (next == cur &&
++        (Common::TraceMarkers::Experiments2() & Common::TraceMarkers::LegacyEmulationOverheads) ==
++            0) {
++        cpu->ClearExclusiveState();
++        cur->last_running_ticks = cpu->GetTimer().GetTicks();
++        kernel.timing.UnscheduleEvent(ThreadWakeupEventType, cur->thread_id);
++        return;
++    }
++
+     SwitchContext(next);
+ }
+ 

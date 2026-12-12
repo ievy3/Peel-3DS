@@ -110,14 +110,15 @@ struct View {
         auto tr = [&](Text t) { return t.get(words.lang); };
         for (auto& p : panels) std::fill(p.begin(), p.end(), ink);
         const auto& opt = peel::options[prefs.row];
-        const int value = prefs.index(prefs.row, prefs.local);
-        const auto scope = prefs.local ? tr({"This game","이 게임","当前游戏","目前遊戲"})
+        const bool shared=prefs.row>=peel::graphicsRow, mods=prefs.row==peel::modRow;
+        const bool perGame=shared ? mods && !empty : prefs.local;
+        const auto scope = perGame ? tr({"This game","이 게임","当前游戏","目前遊戲"})
                                        : tr({"All games","전체 게임","所有游戏","所有遊戲"});
         label(0, "Peel 3DS", 26, 19, 21, gold, 160);
-        label(0, prefs.local ? game.title.c_str() : scope, 195, 21, 18, muted, 418);
+        label(0, perGame ? game.title.c_str() : scope, 195, 21, 18, muted, 418);
         draw(0, rnds::paintMask(px(596), px(278), px(18)), px(22), px(85), 0x202126);
         label(0, opt.name.get(words.lang), 0, 122, 23, paper, 524, true);
-        label(0, opt.choices[value].title.get(words.lang), 0, 171, 40, gold, 550, true);
+        label(0, prefs.value(prefs.row,words.lang), 0, 171, 40, gold, 550, true);
         rnds::TextStyle style{font, float(px(18))};
         auto lines = rnds::layoutWrap(rnds::utf8to32(opt.help.get(words.lang)), style, px(514), 3);
         int y = 252;
@@ -129,28 +130,36 @@ struct View {
         const char* hint = tr({"Saved automatically. Applies on launch.","자동 저장되며 게임을 시작할 때 적용됩니다.","自动保存，游戏启动时生效。","自動儲存，遊戲啟動時生效。"});
         if (prefs.row==peel::interfaceRow)
             hint = tr({"Applies immediately. X restores System Default.","즉시 적용됩니다. X를 누르면 시스템 언어로 돌아갑니다.","立即生效。按 X 恢复跟随系统。","立即生效。按 X 恢復跟隨系統。"});
-        if (prefs.local)
+        if (!shared && prefs.local)
             hint = tr({"* Game override    X  Use global value","* 게임별 설정    X  전체 설정 따르기","* 游戏专用    X  跟随全局","* 遊戲專用    X  跟隨全域"});
+        if (shared) hint=tr({"All games   ·   Shared with F + X","전체 게임 적용   ·   게임 중 F + X와 공유","所有游戏   ·   与 F + X 同步","所有遊戲   ·   與 F + X 同步"});
+        if (mods) hint=prefs.shared.root.empty() ? tr({"Title ID unavailable","타이틀 ID를 읽을 수 없습니다","无法读取游戏 ID","無法讀取遊戲 ID"}) : prefs.shared.titleId.c_str();
         if (prefs.failed) hint = tr({"Save failed. Check the card.","저장 실패. SD 카드를 확인하세요.","保存失败，请检查 SD 卡。","儲存失敗，請檢查 SD 卡。"});
         label(0, hint, 0, 402, 18, prefs.failed ? 0xff7268 : muted, 598, true);
         const char* sections[]={tr({"Quick settings","빠른 설정","快捷设置","快速設定"}),
-            tr({"Graphics","그래픽","图形","圖形"}),tr({"System","시스템","系统","系統"}),tr({"Controls","입력","输入","輸入"})};
+            tr({"Graphics","그래픽","图形","圖形"}),tr({"System","시스템","系统","系統"}),tr({"Controls","입력","输入","輸入"}),
+            tr({"Graphics & mods","그래픽 및 모드","画面与模组","畫面與模組"})};
         const int group=prefs.section(), first=prefs.first(group);
         label(1, sections[group], 24, 18, 20, gold, 181);
         box(1,208,9,182,44,12,0x292a33);
         arrow(222,23,14,false,gold); arrow(363,23,14,true,gold);
-        textAt(1,"L   "+std::to_string(group+1)+" / 4   R",239,20,15,paper,120,1);
-        if (!empty) label(1, prefs.local ? tr({"Y  All games","Y  전체 설정","Y  全局设置","Y  全域設定"})
+        textAt(1,"L   "+std::to_string(group+1)+" / 5   R",239,20,15,paper,120,1);
+        if (shared) label(1, scope,400,23,17,paper,218);
+        else if (!empty) label(1, prefs.local ? tr({"Y  All games","Y  전체 설정","Y  全局设置","Y  全域設定"})
                               : tr({"Y  This game","Y  게임별 설정","Y  游戏设置","Y  遊戲設定"}), 400, 23, 17, paper, 218);
         auto row = rnds::paintMask(px(596), px(52), px(12));
         for (int i=first; i<peel::sections[group+1]; ++i) {
             auto& o = peel::options[i];
             bool active = i == prefs.row;
-            bool custom = prefs.local && prefs.game.count(o.key);
+            bool custom = !shared && prefs.local && prefs.game.count(o.key);
             int y = 66 + (i-first)*60;
             draw(1, row, px(22), px(y), active ? gold : 0x222328);
             label(1, string(custom ? "* " : "") + o.name.get(words.lang), 42, y+12, 20, active ? ink : paper, 307);
-            auto title = o.choices[prefs.index(i,prefs.local)].title.get(words.lang);
+            auto title = prefs.value(i,words.lang);
+            if (i==peel::modRow && prefs.shared.root.empty()) {
+                textAt(1,title,378,y+13,18,active ? ink : muted,198,1);
+                continue;
+            }
             arrow(358, y+17, 16, false, active ? ink : gold);
             arrow(580, y+17, 16, true, active ? ink : gold);
             textAt(1,title,378,y+13,18,active ? ink : gold,198,1);

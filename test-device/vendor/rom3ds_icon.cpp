@@ -163,6 +163,20 @@ namespace banana
 		}
 	}
 
+	// Only inspect the selected title when settings open. ZCCI uses the same seek table as icons.
+	uint64_t read3dsProgramId(const std::string& path)
+	{
+		RomImage image(path);
+		std::array<uint8_t, Sector> h{};
+		if (!image.read(0, h.data(), h.size())) return 0;
+		if (!std::memcmp(h.data() + 0x100, "NCSD", 4)) {
+			const uint64_t start = le32(h.data() + 0x120) * Sector;
+			if (!start || !le32(h.data() + 0x124) || !image.read(start, h.data(), h.size())) return 0;
+		}
+		if (std::memcmp(h.data() + 0x100, "NCCH", 4)) return 0;
+		return le64(h.data() + 0x118);
+	}
+
 	rnds::Bitmap read3dsIcon(const std::string& path)
 	{
 		RomImage image(path);

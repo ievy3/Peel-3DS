@@ -23,6 +23,7 @@ using std::vector;
 using banana::Key;
 using banana::InputEvent;
 #include "settings.h"
+#include "sound.h"
 
 struct Item {
     fs::path file;
@@ -95,9 +96,32 @@ struct Launch {
     string tab, id, query;
 };
 
+// Compare visible state once per key or completed gesture, including touch shortcuts.
+struct Feedback {
+    int tab, cursor, row, letter;
+    bool editing, searching, local, favorite;
+    string query, value;
+    explicit Feedback(const Catalog& m)
+        : tab(m.tab), cursor(m.cursor), row(m.prefs.row), letter(m.search.cursor),
+          editing(m.editing), searching(m.searching), local(m.prefs.local),
+          favorite(m.star(m.index())), query(m.query), value(m.prefs.value(row,peel::EN)) {}
+    peel::Cue after(const Catalog& m) const {
+        using peel::Cue;
+        if (m.launch) return Cue::Select;
+        if (m.back || (editing && !m.editing) || (searching && !m.searching && query!=m.query)
+            || (!searching && !m.searching && query!=m.query)) return Cue::Back;
+        if (editing!=m.editing || searching!=m.searching || favorite!=m.star(m.index())
+            || (editing && local!=m.prefs.local) || query!=m.query) return Cue::Select;
+        if (cursor!=m.cursor || tab!=m.tab || row!=m.prefs.row || letter!=m.search.cursor) return Cue::Move;
+        return value!=m.prefs.value(row,peel::EN) ? Cue::Select : Cue::Silent;
+    }
+};
+
 static Launch choose(int argc, char** argv) {
     auto items = library();
     Catalog model(items);
+    const auto sounds=model.prefs.system.find("sounds");
+    peel::MenuAudio audio(sounds==model.prefs.system.end() || sounds->second!="off");
     auto locale=model.prefs.interfaceLanguage();
     auto words=language(locale);
     Item probe{fs::absolute("probe.3dsx"), words.test, words.bundled};
@@ -129,8 +153,8 @@ static Launch choose(int argc, char** argv) {
                 auto& prefs=model.prefs;
                 view.settings(words, model.empty()?probe:items[model.index()], prefs, model.empty());
                 auto& o = peel::options[prefs.row];
-                fprintf(stderr, "Settings %s %s=%s%s\n", prefs.local ? "game" : "global",
-                    o.key.c_str(), o.choices[prefs.index(prefs.row,prefs.local)].value.c_str(),
+                fprintf(stderr, "Settings %s %s=%s%s\n", (prefs.row==peel::modRow || (prefs.row<peel::graphicsRow && prefs.local)) ? "game" : "global",
+                    o.key.c_str(), prefs.row==peel::modRow ? prefs.shared.profile.c_str() : o.choices[prefs.index(prefs.row,prefs.local)].value.c_str(),
                     prefs.failed ? " save failed" : "");
             } else {
                 view.render(words,probe,model);
@@ -168,15 +192,19 @@ static Launch choose(int argc, char** argv) {
                 if (model.launch || model.back) return;
                 if (e.type==InputEvent::PRESS) {
                     downX=-1;
+                    Feedback before(model);
                     model.key(e.key);
+                    audio.play(before.after(model));
                     redraw=true;
                 } else if (e.screen==1) {
                     int x=int(e.x/view.scale), y=int(e.y/view.scale);
                     if (e.type==InputEvent::TOUCH_DOWN) { downX=x; downY=y; }
                     if (e.type==InputEvent::TOUCH_UP && downX>=0) {
+                        Feedback before(model);
                         if (abs(x-downX)<16 && abs(y-downY)<16) model.tap(downX,downY);
                         else if (!model.editing && !model.searching && abs(x-downX)>72 && abs(y-downY)<60)
                             model.key(x<downX?Key::RIGHT:Key::LEFT);
+                        audio.play(before.after(model));
                         downX=-1;
                         redraw=true;
                     }

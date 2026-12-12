@@ -114,7 +114,7 @@ struct Catalog {
                 cursor+((n-1-cursor)/columns)*columns); break;
             case Key::DOWN: if(n) select(cursor+columns<n ? cursor+columns :
                 ((cursor/columns+1)*columns<n ? n-1 : cursor%columns)); break;
-            case Key::X: prefs.local=false; prefs.row=0; editing=true; break;
+            case Key::X: prefs.prepare(empty()?fs::path{}:games[index()].file); editing=true; break;
             case Key::SELECT:
                 savedQuery=query; savedCursor=cursor; searching=true; search.cursor=0; break;
             case Key::Y: favorite(); break;

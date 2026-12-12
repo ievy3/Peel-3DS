@@ -1,0 +1,59 @@
+// Run with a disposable directory as argv[1]. Uses no real profiles or ALSA devices.
+#include <cassert>
+#include <cstdio>
+#include <stdexcept>
+#include "settings.h"
+#include "sound.h"
+
+int main(int argc,char** argv) {
+    assert(argc==2);
+    namespace fs=std::filesystem;
+    auto dir=fs::path(argv[1]);
+    assert(fs::create_directory(dir));
+    peel::Preferences p;
+    p.shared.load(dir,0x0004000e12345678ULL);
+    assert(p.shared.titleId=="0004000012345678" && p.shared.profile==".off");
+    p.page(-1);
+    assert(p.row==20 && p.section()==4);
+    p.toggleScope();
+    assert(!p.local);
+    p.move(1); p.move(1);
+    for (int expected : {5,1,2,3,4,0,5}) {
+        p.change(1);
+        assert(!p.failed);
+        peel::graphics::Shared other;
+        other.load(dir,0x0004000012345678ULL);
+        assert(other.picks[2]==expected);
+    }
+    std::string config;
+    std::getline(std::ifstream(dir/"peel-gles.cfg"),config);
+    assert(config=="v1 1 1 5 1 0");
+    p.change(0);
+    assert(p.shared.picks[2]==0);
+    p.row=peel::modRow;
+    fs::create_directories(p.shared.root+"peel/한국어/romfs");
+    p.change(1);
+    assert(!p.failed && p.shared.profile=="한국어" && peel::graphics::Read(p.shared.root)=="한국어");
+    p.change(0);
+    assert(peel::graphics::Read(p.shared.root)==".off");
+    p.change(-1);
+    assert(peel::graphics::Read(p.shared.root)==".default");
+    p.shared.load(dir,0);
+    p.change(1);
+    assert(p.shared.root.empty() && p.shared.profile.empty());
+    p.page(1);
+    assert(p.row==0);
+    p.toggleScope(); p.page(1); p.page(1);
+    assert(p.row==13);
+    for (auto cue:{peel::Cue::Move,peel::Cue::Select,peel::Cue::Back}) {
+        auto audio=peel::synth(cue);
+        assert(audio.front()==0 && audio.back()==0);
+        int peak=0;
+        for (auto v:audio) peak=std::max(peak,std::abs(int(v)));
+        assert(peak>2500 && peak<8000);
+        std::ofstream out(dir/(std::to_string(int(cue))+".pcm"),std::ios::binary);
+        out.write(reinterpret_cast<char*>(audio.data()),audio.size()*2);
+        printf("Cue %d, %zu ms, peak %d\n",int(cue),audio.size()/48,peak);
+    }
+    puts("PASS page navigation, scale IDs, title profiles, reset, synthesis");
+}

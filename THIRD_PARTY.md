@@ -1,8 +1,18 @@
-# Peel 3DS v0.1.0 · Credits and source guide
+# Peel 3DS v0.1.1 · Credits and source guide
 
-[English](README.md) · [한국어](README.ko.md) · [简体中文](README.zh-CN.md) · [Release](https://github.com/ievy3/Peel-3DS/releases/tag/v0.1.0) · [Supplemental notices](test-device/vendor/THIRD-PARTY-NOTICES.txt)
+[English](README.md) · [한국어](README.ko.md) · [简体中文](README.zh-CN.md) · [Release](https://github.com/ievy3/Peel-3DS/releases/tag/v0.1.1) · [Supplemental notices](test-device/vendor/THIRD-PARTY-NOTICES.txt)
 
-This guide covers the standalone BananaOS AArch64 package based on Peel r20. The [original ZIP](https://github.com/ievy3/Peel-3DS/releases/download/v0.1.0/Peel-3DS-v0.1.0-BananaOS-aarch64.zip) contains 12 notice files under `store/apps/peel3ds/runtime/licenses/`. Read them together with the supplemental notices above. The original ZIP predates that supplement. The current [packaging script](test-device/build.sh) includes it in the same folder.
+## Peel 3DS v0.1.1 · Peel r22.1
+
+The [corresponding source archive](https://github.com/ievy3/Peel-3DS/releases/download/v0.1.1/Peel-3DS-v0.1.1-source.tar.gz) includes the modified Azahar RF core, vendored libraries, game frontend, Zest, library UI, build scripts and license files. The combined core is distributed under GNU GPL version 3. Retain individual copyright notices and license terms.
+
+- The [r21 patch notes](test-device/changes/README.md) trace the AArch64 PICA JIT, Dynarmic, scheduler and save I/O backports.
+- Peel adapted the RF [vertex shader key](https://github.com/rfandango/azahar-rf/commit/5fc2a8a3322c7ec23bc0670575b52579e3102288) and [W depth](https://github.com/rfandango/azahar-rf/commit/f708dbf09b93a729e93661dc4fc88e0458bd6953) changes for its GLES renderer. The [r22 notes](test-device/r22/README.md) describe the changes and tests.
+- Peel added bottom-screen tracking and composition reuse, diagnostic counters and profile selection on top of Azahar’s existing mod readers. [RF also has a mod manager](https://github.com/rfandango/azahar-rf/commit/19994baa14639c14492835c72a918df89d46738f). Peel’s picker reads the same settings as the pause menu. Its tones are synthesized by [sound.h](test-device/sound.h). The audio output follows BananaLinux’s ALSA routing and speaker startup behavior.
+
+## Historical package · v0.1.0
+
+The original standalone BananaOS AArch64 package used Peel r20. The [original ZIP](https://github.com/ievy3/Peel-3DS/releases/download/v0.1.0/Peel-3DS-v0.1.0-BananaOS-aarch64.zip) contains 12 notice files under `store/apps/peel3ds/runtime/licenses/`. Read them together with the supplemental notices above. The original ZIP predates that supplement. The current [packaging script](test-device/build.sh) includes it in the same folder.
 
 **Correction to the original manifest.** The `core_upstream` field in the original `peel-runtime.json` says `GPL-2.0-or-later`. The archived `core/src/core/core.cpp` header specifies GPL version 3 or later. The archived `core/LICENSE.txt` and the ZIP’s `Azahar.txt` contain identical GPLv3 text. Current packaging points to the source headers and notices. Each component retains its own terms.
 
@@ -21,7 +31,7 @@ These terms apply to the listed components. This guide does not grant a single l
 
 ## What changed in Peel r20
 
-Noctil Patchworks adapted [Azahar RF `249b6c58e719dddc5a4aad1b5d2d432047e42320`](https://github.com/rfandango/azahar-rf/tree/249b6c58e719dddc5a4aad1b5d2d432047e42320) for Linux and OpenGL ES on the RG DS Plus. The standalone release of **12 December 2026** includes the resulting r20 core. The SHA-256 hashes of `azahar_libretro.so`, `peel` (Zest Light) and `mesa/libgallium-26.3.1.so` in the installation ZIP match the [v8.6 manifest](https://github.com/ievy3/PeeledOS/blob/v8.6/tools/peeledos/peel-runtime.json). The standalone launcher uses app-local libraries and settings, and leaves kernel memory configuration to BananaOS.
+Noctil Patchworks adapted [Azahar RF `249b6c58e719dddc5a4aad1b5d2d432047e42320`](https://github.com/rfandango/azahar-rf/tree/249b6c58e719dddc5a4aad1b5d2d432047e42320) for Linux and OpenGL ES on the RG DS Plus. The **v0.1.0** release of **12 December 2026** includes the resulting r20 core. The SHA-256 hashes of `azahar_libretro.so`, `peel` (Zest Light) and `mesa/libgallium-26.3.1.so` in the installation ZIP match the [v8.6 manifest](https://github.com/ievy3/PeeledOS/blob/v8.6/tools/peeledos/peel-runtime.json). The standalone launcher uses app-local libraries and settings, and leaves kernel memory configuration to BananaOS.
 
 | Comparison | Modified | Added | Omitted |
 | --- | ---: | ---: | ---: |
@@ -71,9 +81,9 @@ This product includes cryptographic software written by Eric Young (eay@cryptsof
 
 ## Finding the sources for the release
 
-The [v0.1.0 tree](https://github.com/ievy3/Peel-3DS/tree/v0.1.0/test-device) contains the standalone app and packaging changes. For a normal package build, follow the [build instructions](test-device/README.md#build-from-pinned-inputs) with [BananaLinux at the pinned revision](https://github.com/Bananalinux/BananaLinux/tree/4df49ae946516692c83afaf2ac7fa9eef74c97d3) and the [r20 runtime](https://github.com/ievy3/PeeledOS/releases/download/v8.6/peel-8.6-runtime.tar.gz).
+Follow the [build instructions](test-device/README.md#build-from-pinned-inputs) with the [v0.1.1 archive](https://github.com/ievy3/Peel-3DS/releases/download/v0.1.1/Peel-3DS-v0.1.1-source.tar.gz) and [v0.1.1 app tree](https://github.com/ievy3/Peel-3DS/tree/v0.1.1/test-device). The [v0.1.0 tree](https://github.com/ievy3/Peel-3DS/tree/v0.1.0/test-device) contains the original input test, artwork packaging and build instructions.
 
-To rebuild the runtime components, start with the full base and follow the source archives in order. The final archive contains incremental changes. It needs the earlier sources.
+The following source chain documents the earlier r20 runtime and the modified Mesa driver retained in v0.1.1. Start with the base and apply the incremental updates in order.
 
 | Step | Source archive | What to use |
 | --- | --- | --- |

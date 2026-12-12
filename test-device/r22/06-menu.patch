@@ -1,0 +1,237 @@
+--- a/peel.c
++++ b/peel.c
+@@ -967,6 +967,7 @@
+ // 메뉴를 닫으면 버퍼를 돌려준다 (평소 메모리 0).
+ #include "font.h"
+ #include "pmenu.h"
++#include "peel_options.h"
+ static uint32_t *m_px; static uint32_t m_handle, m_fb; static size_t m_size; static int m_pitch;
+ static int m_make_wh(int w, int h) {
+     struct drm_mode_create_dumb c = {.width = w, .height = h, .bpp = 32};
+@@ -1161,12 +1162,16 @@
+            "結束遊戲並返回主選單。未在遊戲內存檔的進度會遺失。也可按 F+START 結束。"}};
+         for (int i = 0; i < M_N; i++) { pv.label[i] = lt[lang][i]; pv.help[i] = ht[lang][i]; pv.stepper[i] = i != M_RESUME && i != M_QUIT; }
+     }
++    const struct pm_view standard=pv;
++    int options=0;
++    option_error=0;
+     int rh = bh / M_N, ry0 = by + (bh - M_N * rh) / 2;       // 아래 화면: 줄 M_N 개
+     pthread_mutex_lock(&mx); int cut = top_cut(fit_shown); pthread_mutex_unlock(&mx);   // fit cannot change on screen while the menu is up
+     int hm = cut + 4 * k > 20 * k ? cut + 4 * k : 20 * k;    // side margin of the help box
+     menu_req = 0; pad_hit = 0; t_tap = 0;
+     say("메뉴 열림");
+     while (!done && !quit_req) {
++        if (redraw) pv=standard;
+         if (redraw && hires) {
+             pv.sel = sel; pv.battery = battery_pct();
+             time_t tt = time(NULL); struct tm lt; localtime_r(&tt, &lt); strftime(pv.clock, sizeof pv.clock, "%H:%M", &lt);
+@@ -1182,6 +1187,7 @@
+                 pm_bg(backdrop, PW, 0, PW, PH, bg, FW, FH, tx, ty, tw, th); pm_bg(backdrop, PW, PH, PW, PH, bg, FW, FH, bx, by, bw, bh);
+             }
+             double t_draw = now();
++            if (options) gl_options_view(&pv,lang,1);
+             pm_draw(back, PW, PW, PH, backdrop, &pv);
+             for (int y = 0; y < 2 * PH; y++) memcpy(m_px + (size_t)y * m_pitch, back + (size_t)y * PW, (size_t)PW * 4);
+             if (shown_once) say("menu redrawn in %.0f ms", (now() - t_draw) * 1000);
+@@ -1210,13 +1216,15 @@
+             m_rect(tx + tw / 2 - 70 * k, ty + th / 2 - 62 * k, 140 * k, 94 * k, 0x181818);
+             m_rect(tx + hm, ty + th - 70 * k, tw - 2 * hm, 66 * k, 0x181818);
+             m_ctext(tx + tw / 2, ty + th / 2 - 52 * k, 3 * k, 0xFFD21C, "Peel");
+-            m_ctext(tx + tw / 2, ty + th / 2 - 2 * k, 2 * k, 0xFFFFFF, korean ? "일시정지" : "Paused");
++            m_ctext(tx + tw / 2, ty + th / 2 - 2 * k, 2 * k, 0xFFFFFF, options ? "GLES + Mods" : korean ? "일시정지" : "Paused");
+             m_ctext(tx + tw / 2, ty + th - 62 * k, k, 0xC0C0C0, korean ? "F+START 끝내기   F+SELECT 화면 저장" : "F+START Quit   F+SELECT Screenshot");
+-            m_ctext(tx + tw / 2, ty + th - 44 * k, k, 0xC0C0C0, korean ? "F+R2 빨리 감기   F+Y FPS 표시" : "F+R2 Fast-forward   F+Y FPS");
++            m_ctext(tx + tw / 2, ty + th - 44 * k, k, 0xC0C0C0, option_error ? "Save failed" : options ? (korean ? "다음 실행 시 적용" : "Applies on relaunch") : (korean ? "X 그래픽 및 모드" : "X Graphics & mods"));
+             m_ctext(tx + tw / 2, ty + th - 22 * k, k, 0x909090, korean ? "위아래 선택  좌우 조절  A 확인  B 닫기" : "Up/Down Select  Left/Right Adjust  A OK  B Back");
++            if (options) gl_options_view(&pv,lang,0);
+             for (int i = 0; i < M_N; i++) {
+-                char t[64];
+-                if (i == M_RESUME) snprintf(t, sizeof t, korean ? "계속하기" : "Resume");
++                char t[128];
++                if (options) snprintf(t,sizeof t,"%s  %s",pv.label[i],pv.value[i]);
++                else if (i == M_RESUME) snprintf(t, sizeof t, korean ? "계속하기" : "Resume");
+                 else if (i == M_VOL) { if (vol >= 0) snprintf(t, sizeof t, korean ? "음량  < %d%% >" : "Volume  < %d%% >", vol); else snprintf(t, sizeof t, korean ? "음량  < >" : "Volume  < >"); }
+                 else if (i == M_BRIGHT) { if (bri >= 0) snprintf(t, sizeof t, korean ? "밝기  < %d%% >" : "Brightness  < %d%% >", bri); else snprintf(t, sizeof t, korean ? "밝기  < >" : "Brightness  < >"); }
+                 else if (i == M_FIT) snprintf(t, sizeof t, korean ? "화면  < %s >" : "Screen  < %s >", fit_pick == FIT_STRETCH ? (korean ? "늘리기" : "Stretch") : fit_pick == FIT_CROP ? (korean ? "자르기" : "Crop") : fit_pick == FIT_HALF ? (korean ? "절반" : "Half-way") : (korean ? "원본" : "Aspect"));
+@@ -1246,6 +1254,11 @@
+         uint16_t now_ = pad_raw(), down = (uint16_t)((now_ & ~prev) | pad_hit); prev = now_; pad_hit = 0;
+         int act = 0, adj = 0;
+         if (menu_req) { menu_req = 0; done = 1; }
++        if ((down & (1 << 9)) || (options && (down & 1))) {
++            options=!options; sel=0; redraw=1; option_error=0;
++            if (options) gl_adjust(5,0);
++            continue;
++        }
+         if (down & 1 << 4) { sel = (sel + M_N - 1) % M_N; redraw = 1; }
+         if (down & 1 << 5) { sel = (sel + 1) % M_N; redraw = 1; }
+         if (down & 1 << 6) adj = -1;
+@@ -1257,13 +1270,25 @@
+             double fx, fy;
+             if (hires && touch_frame(&fx, &fy)) {
+                 double ux = (fx - bx) * 640.0 / bw, uy = (fy - by) * 480.0 / bh; int side = 0, i = pm_hit(ux, uy, M_N, &side), f = pm_hit_foot(ux, uy);
+-                if (i >= 0) { sel = i; redraw = 1; if (pv.stepper[i]) adj = side; else act = 1; }
++                if (uy>=14 && uy<54 && ux>=20 && ux<620) {
++                    options=!options; sel=0; redraw=1; option_error=0;
++                    if (options) gl_adjust(5,0);
++                } else if (i >= 0) { sel = i; redraw = 1; if (pv.stepper[i]) adj = side; else act = 1; }
++                else if (f == -2 && options) { options=0; sel=0; redraw=1; }
+                 else if (f == -2) done = 1;
+                 else if (f == -3) act = 1;
+             }
+             else if (!hires && touch_frame(&fx, &fy)) { int i = ((int)fy - ry0) / rh; if (fy >= ry0 && i < M_N) { sel = i; redraw = 1; if (i == M_VOL || i == M_BRIGHT || i == M_FIT || i == M_FPS || i == M_FF) adj = fx < bx + bw / 2 ? -1 : 1; else act = 1; } }
+         }
+         ptouch = t_down;
++        if (options) {
++            if (sel==6 && act) { options=0; sel=0; redraw=1; }
++            else if (sel<6 && (adj || act)) {
++                option_error=gl_adjust(sel,adj ? adj : 1);
++                redraw=1;
++            }
++            continue;
++        }
+         if (act && sel == M_RESUME) done = 1;
+         if (act && sel == M_QUIT) { quit_req = 1; done = 1; }
+         if (act && (sel == M_VOL || sel == M_BRIGHT || sel == M_FIT || sel == M_FPS || sel == M_FF)) adj = 1;
+@@ -1375,8 +1400,16 @@
+     opts_load(envs("PEEL_OPTS", "/data/3ds-dev/core-options.cfg"));
+     drm_open(); egl_open(); input_open();
+ 
++    gl_options_load(savedir);
++    if (picks[4]) {
++        char path[384];
++        snprintf(path,sizeof path,"%s/peel-gles.log",savedir);
++        int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW,0644);
++        if (fd>=0) { dup2(fd,STDERR_FILENO); if (fd!=STDERR_FILENO) close(fd); }
++    }
+     void *core = dlopen(argv[1], RTLD_NOW);
+     if (!core) die("dlopen core: %s", dlerror());
++    mod_select=dlsym(core,"peel_mod_select");
+     SYM(void (*)(retro_environment_t), retro_set_environment); SYM(void (*)(retro_video_refresh_t), retro_set_video_refresh);
+     SYM(void (*)(retro_audio_sample_t), retro_set_audio_sample); SYM(void (*)(retro_audio_sample_batch_t), retro_set_audio_sample_batch);
+     SYM(void (*)(retro_input_poll_t), retro_set_input_poll); SYM(void (*)(retro_input_state_t), retro_set_input_state);
+--- /dev/null
++++ b/peel_options.h
+@@ -0,0 +1,102 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++static int (*mod_select)(int, char*, size_t, uint64_t*);
++static uint64_t mod_id;
++static int mod_count = -1, option_error;
++static char mod_name[100], mod_info[280];
++static const char *const gl_names[] = {"PEEL_GL_REACHABLE_VS", "PEEL_GL_VERTEX_W",
++    "PEEL_BOTTOM_SCALE", "PEEL_GL_BOTTOM_REUSE", "PEEL_GL_METRICS"};
++// Preserve v1 IDs 0..4 on disk. Insert 0.75x before 1x only in menu order.
++static const char *const scales[] = {"0", "1", "1.25", "1.5", "2", "0.75"};
++static const int scale_order[] = {0, 5, 1, 2, 3, 4};
++enum { SCALE_COUNT = sizeof scales / sizeof scales[0] };
++_Static_assert(sizeof scale_order / sizeof scale_order[0] == SCALE_COUNT, "Scale order");
++static int picks[] = {1,1,0,1,0};
++static char settings_file[384];
++
++static void gl_options_load(const char *dir) {
++    snprintf(settings_file, sizeof settings_file, "%s/peel-gles.cfg", dir);
++    FILE *f = fopen(settings_file, "r");
++    if (f) {
++        int tmp[5];
++        if (fscanf(f, "v1 %1d %1d %1d %1d %1d", tmp,tmp+1,tmp+2,tmp+3,tmp+4) == 5) {
++            for (int i=0; i<5; ++i)
++                if (tmp[i] >= 0 && tmp[i] <= (i==2 ? SCALE_COUNT-1 : 1)) picks[i]=tmp[i];
++        }
++        fclose(f);
++    }
++    for (int i=0; i<5; ++i) {
++        const char *s = getenv(gl_names[i]);
++        if (!s) setenv(gl_names[i], i==2 ? scales[picks[i]] : picks[i] ? "1" : "0", 0);
++        else if (i==2) {
++            for (int j=0; j<SCALE_COUNT; ++j) if (!strcmp(s, scales[j])) picks[i]=j;
++        } else picks[i]=!strcmp(s,"1");
++    }
++}
++static int gl_adjust(int i, int delta) {
++    if (i==5) {
++        if (!mod_select) return -1;
++        mod_count=mod_select(delta,mod_name,sizeof mod_name,&mod_id);
++        return mod_count<0 ? -1 : 0;
++    }
++    if (i<0 || i>=5) return -1;
++    char tmp[400];
++    snprintf(tmp,sizeof tmp,"%s.XXXXXX",settings_file);
++    int fd=mkstemp(tmp);
++    if (fd<0) return -1;
++    int before=picks[i];
++    if (i==2) {
++        int pos=0;
++        while (pos<SCALE_COUNT && scale_order[pos]!=before) ++pos;
++        picks[i]=scale_order[(pos+SCALE_COUNT+delta)%SCALE_COUNT];
++    } else {
++        picks[i]=(before+2+delta)%2;
++    }
++    int ok=dprintf(fd,"v1 %d %d %d %d %d\n",picks[0],picks[1],picks[2],picks[3],picks[4])>0;
++    if (close(fd) || !ok || rename(tmp,settings_file)) {
++        unlink(tmp);
++        picks[i]=before;
++        return -1;
++    }
++    return 0;
++}
++static void gl_options_view(struct pm_view *v, int lang, int hires) {
++    static const char *labels[4][7]={
++        {"Vertex shader dedup", "Vertex W depth", "Bottom resolution", "Reuse bottom", "Shader log", "Game mods", "Back"},
++        {"정점 셰이더 중복 제거", "W 버퍼 최적화", "하단 해상도", "하단 화면 재사용", "셰이더 측정 로그", "게임별 모드", "돌아가기"},
++        {"顶点着色器去重","顶点 W 深度","下屏分辨率","复用下屏","着色器日志","游戏模组","返回"},
++        {"頂點著色器去重","頂點 W 深度","下螢幕解析度","重用下螢幕","著色器日誌","遊戲模組","返回"}};
++    const char *help=option_error ? pm_pick(lang,"Save failed. Check storage.","저장 실패. 저장 공간을 확인하세요.","保存失败","儲存失敗") :
++        pm_pick(lang,"Graphics settings apply to all games on next launch.","그래픽 설정은 다음 실행부터 모든 게임에 적용됩니다.","下次启动时应用到所有游戏。","下次啟動時套用至所有遊戲。");
++    const char *off=pm_pick(lang,"Off","끔","关","關");
++    const char *def=pm_pick(lang,"Default","기본","默认","預設");
++    v->options=1;
++    v->keys=pm_pick(lang,"X / B  Back    ·    Changes apply on relaunch","X / B 돌아가기    ·    게임 재실행 시 적용","X / B 返回    ·    重启后应用","X / B 返回    ·    重啟後套用");
++    for (int i=0;i<7;++i) {
++        v->label[i]=labels[lang][i];
++        v->help[i]=help;
++        v->stepper[i]=i<6;
++        v->value[i][0]=0;
++        if (i<5) snprintf(v->value[i],48,"%s",picks[i]?pm_pick(lang,"On","켬","开","開"):off);
++    }
++    if (picks[2]) snprintf(v->value[2],48,"%sx",scales[picks[2]]);
++    else snprintf(v->value[2],48,"%s",def);
++    const char *legacy=pm_pick(lang,"Legacy","기존 모드","旧版模组","舊版模組");
++    const char *name=mod_count<0 ? "-" : !strcmp(mod_name,".default") ? legacy :
++                     !strcmp(mod_name,".off") ? off : mod_name;
++    char short_name[104];
++    snprintf(short_name,sizeof short_name,"%s",name);
++    if (hires) pm_fit(short_name,17,0,120);
++    size_t len=strlen(short_name);
++    if (len>44) {
++        len=44;
++        while (len && ((unsigned char)short_name[len]&0xc0)==0x80) --len;
++        strcpy(short_name+len,"…");
++    }
++    snprintf(v->value[5],48,"%.47s",short_name);
++    snprintf(mod_info,sizeof mod_info,"%016llX  ·  %s\n%s",(unsigned long long)mod_id,name,
++        pm_pick(lang,"Select one profile for this game. Relaunch to apply.",
++          "이 게임에 쓸 프로필 하나를 선택하세요. 재실행 시 적용됩니다.",
++          "选择一个模组，重启后应用。","選擇一個模組，重啟後套用。"));
++    if (!option_error && mod_count>=0) v->help[5]=mod_info;
++}
+--- a/pmenu.h
++++ b/pmenu.h
+@@ -228,6 +228,7 @@
+ // ---------------------------------------------------------------- the menu
+ enum { PM_ROWS_MAX = 8 };
+ struct pm_view {
++    int options;
+     int lang, sel, n;                                   // lang: 0 en, 1 ko, 2 zh-cn, 3 zh-hant
+     const char *label[PM_ROWS_MAX]; char value[PM_ROWS_MAX][48]; int stepper[PM_ROWS_MAX];
+     const char *help[PM_ROWS_MAX];
+@@ -296,7 +297,9 @@
+ static void pm_draw_bottom(const struct pm_view *v, int ph) {
+     pm_oy = ph;
+     pm_box(20, 14, 600, 40, 10, PM_HERO, 235, 0xFFFFFF, 20);
+-    pm_text(36, 24, 16, 1, PM_INK, pm_pick(v->lang, "Pause menu", "일시정지 메뉴", "暂停菜单", "暫停選單"));
++    pm_text(36, 24, 16, 1, PM_INK, v->options ?
++        pm_pick(v->lang, "Graphics & mods   ·   X Back", "그래픽 및 모드   ·   X 돌아가기", "画面与模组   ·   X 返回", "畫面與模組   ·   X 返回") :
++        pm_pick(v->lang, "Pause menu   ·   X Graphics & mods", "일시정지 메뉴   ·   X 그래픽 및 모드", "暂停菜单   ·   X 画面与模组", "暫停選單   ·   X 畫面與模組"));
+     char c[32]; snprintf(c, sizeof c, "%02d / %02d", v->sel + 1, v->n); pm_rtext(604, 25, 14, 0, PM_DIM, c);
+     for (int i = 0; i < v->n; i++) {
+         double y = PM_ROW_Y0 + i * (PM_ROW_H + PM_ROW_GAP); int on = i == v->sel;

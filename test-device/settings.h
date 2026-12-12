@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <map>
 #include <utility>
+#include "graphics.h"
 
 namespace peel {
 using namespace std;
@@ -28,7 +29,7 @@ struct Setting {
 };
 
 inline const Choice off{"off", {"Off","끄기","关","關"}}, on{"on", {"On","켜기","开","開"}};
-inline const array<Setting,20> options{{
+inline const array<Setting,26> options{{
     {"peel_resolution", {"Internal resolution","내부 해상도","内部分辨率","內部解析度"},
      {"Higher scales draw more detail but need more GPU time.","배율이 높을수록 선명해지지만 속도가 느려질 수 있습니다.","倍率越高，画面越清晰，但可能降低速度。","倍率越高，畫面越清晰，但可能降低速度。"},
      {Choice("0.75","0.75×"), Choice("1","1×"), Choice("1.25","1.25×"), Choice("1.5","1.5×"), Choice("1.75","1.75×"), Choice("2","2×")}, 1},
@@ -58,10 +59,10 @@ inline const array<Setting,20> options{{
      {"Skipping draws reduces first visits' pauses but some objects may appear late.","일부 그리기를 생략하면 첫 방문 때 덜 멈추지만 물체가 늦게 보일 수 있습니다.","跳过绘制可减少首次卡顿，但物体可能延迟出现。","略過繪製可減少首次停頓，但物件可能較晚出現。"},
      {{"wait",{"Wait","완료까지 대기","等待","等待"}},{"skip",{"Skip draws","일부 생략","跳过绘制","略過繪製"}}},0},
     {"peel_accurate_mul", {"Accurate multiplication","정밀 곱셈","精确乘法","精確乘法"},
-     {"Turning this off can improve speed but may distort graphics. Changes rebuild shaders.","끄면 빨라질 수 있지만 화면이 깨질 수 있습니다. 변경 시 셰이더를 다시 만듭니다.","关闭可能提速但会导致画面异常。切换后需重建着色器。","關閉可能提速但會導致畫面異常。切換後需重建著色器。"}, {off,on},1},
+     {"Turning this off can improve speed but may distort graphics. Changes rebuild shaders.","끄면 빨라질 수 있지만 화면이 깨질 수 있습니다. 변경 시 셰이더를 다시 만듭니다.","关闭可能提速但会导致画面异常。切换后需重建着色器。","關閉可能提速但會導致畫面異常。切換後需重建著色器。"}, {off,on},0},
     {"peel_shader_cache", {"Shader cache limit","셰이더 캐시 한도","着色器缓存上限","著色器快取上限"},
      {"Limits the shared driver cache on the SD card for this session.","이번 실행에서 모든 게임이 공유하는 SD 카드의 드라이버 캐시 한도를 정합니다.","本次运行使用的 SD 卡共享驱动缓存上限。","本次執行使用的 SD 卡共用驅動快取上限。"},
-     {Choice("512M","512 MB"),Choice("1G","1 GB"),Choice("2G","2 GB")},1},
+     {Choice("512M","512 MB"),Choice("1G","1 GB"),Choice("2G","2 GB")},2},
     // run-peel reads this key for the pause menu. Erasing it inherits BananaOS.
     {"language", {"Interface language","인터페이스 언어","界面语言","介面語言"},
      {"Changes the Peel library and pause menu. Game language is set separately below.","Peel 게임 목록과 일시정지 메뉴에 적용됩니다. 게임 언어는 아래에서 따로 설정하세요.","更改 Peel 游戏库和暂停菜单的语言。游戏语言可在下方单独设置。","變更 Peel 遊戲庫和暫停選單的語言。遊戲語言可在下方單獨設定。"},
@@ -87,11 +88,25 @@ inline const array<Setting,20> options{{
     {"peel_mic", {"Microphone","마이크","麦克风","麥克風"},
      {"Noise simulates blowing into the microphone.","잡음으로 마이크에 바람을 부는 동작을 흉내 냅니다.","使用噪声模拟向麦克风吹气。","使用雜訊模擬向麥克風吹氣。"},
      {{"none",off.title},{"static_noise",{"Noise","잡음","噪声","雜訊"}}},0},
+    {"PEEL_GL_REACHABLE_VS",{"Vertex shader dedup","정점 셰이더 중복 제거","顶点着色器去重","頂點著色器去重"},
+     {"Reuse shaders that differ only in unused code.","사용하지 않는 코드만 다른 셰이더를 재사용합니다.","复用仅未使用代码不同的着色器。","重用僅未使用程式碼不同的著色器。"}, {off,on},1},
+    {"PEEL_GL_VERTEX_W",{"Vertex W depth","W 버퍼 최적화","顶点 W 深度","頂點 W 深度"},
+     {"Compute W depth at vertices. Turn off if objects overlap incorrectly.","정점에서 깊이를 계산합니다. 물체가 잘못 겹치면 꺼 보세요.","在顶点计算深度。遮挡异常时请关闭。","在頂點計算深度。遮擋異常時請關閉。"}, {off,on},1},
+    {"PEEL_BOTTOM_SCALE",{"Bottom resolution","하단 해상도","下屏分辨率","下螢幕解析度"},
+     {"Default follows internal resolution. Shared buffers may use the main scale.","기본은 내부 해상도를 따릅니다. 공용 버퍼를 쓰는 게임은 배율이 유지될 수 있습니다.","默认跟随内部分辨率。共享缓冲区时可能无效。","預設跟隨內部解析度。共用緩衝區時可能無效。"},
+     {{"0",{"Default","기본","默认","預設"}},Choice("0.75","0.75×"),Choice("1","1×"),Choice("1.25","1.25×"),Choice("1.5","1.5×"),Choice("2","2×")},0},
+    {"PEEL_GL_BOTTOM_REUSE",{"Reuse bottom","하단 화면 재사용","复用下屏","重用下螢幕"},
+     {"Reuse the lower panel image when it has not changed.","하단 화면에 변화가 없으면 이전 합성 결과를 재사용합니다.","下屏没有变化时复用画面。","下螢幕沒有變化時重用畫面。"}, {off,on},1},
+    {"PEEL_GL_METRICS",{"Shader log","셰이더 측정 로그","着色器日志","著色器日誌"},
+     {"Write shader waits and bottom reuse counts on normal exit.","정상 종료할 때 셰이더 대기 시간과 하단 화면 재사용 횟수를 기록합니다.","退出时记录着色器等待与下屏复用次数。","退出時記錄著色器等待與下螢幕重用次數。"}, {off,on},0},
+    {"mods",{"Game mods","게임별 모드","游戏模组","遊戲模組"},
+     {"Select a mod profile for this title. X turns mods off.","이 게임의 모드 프로필을 선택합니다. X로 모드를 끕니다.","选择此游戏的模组。按 X 关闭。","選擇此遊戲的模組。按 X 關閉。"}, {off},0},
 }};
 
-inline constexpr int sections[]={0,6,12,17,20};
+inline constexpr int sections[]={0,6,12,17,20,26};
+inline constexpr int graphicsRow=sections[4], modRow=graphicsRow+5;
 inline constexpr int interfaceRow=sections[2];
-static_assert(sections[4]==int(options.size()));
+static_assert(sections[5]==int(options.size()));
 using Values = map<string, string>;
 inline string trim(const string& s) {
     auto a=s.find_first_not_of(" \t\r\"'");
@@ -141,14 +156,29 @@ struct Preferences {
     fs::path path;
     bool local=false, failed=false;
     int row=0;
-    int section() const { return row<sections[1] ? 0 : row<sections[2] ? 1 : row<sections[3] ? 2 : 3; }
+    graphics::Shared shared;
+    void prepare(const fs::path& file) {
+        std::error_code ec;
+        auto dir=fs::is_directory("/data/3ds-dev/save",ec)?"/data/3ds-dev/save":"/data/peel/save";
+        shared.load(dir,file.empty()?0:banana::read3dsProgramId(file));
+        row=0;
+        local=failed=false;
+    }
+    std::string value(int i,Language lang) const {
+        if (i!=modRow) return options[i].choices[index(i,local)].title.get(lang);
+        if (shared.root.empty()) return "—";
+        if (shared.profile==".default") return Text{"Legacy","기존 모드","旧版模组","舊版模組"}.get(lang);
+        return shared.profile==".off" ? off.title.get(lang) : shared.profile;
+    }
+    int section() const { return int(upper_bound(begin(sections),end(sections),row)-begin(sections))-1; }
     int first(int group) const { return sections[group]+(local && group==2 ? 1 : 0); }
-    void page(int step) { row=first((section()+4+step)%4); }
+    void page(int step) { row=first((section()+5+step)%5); }
     void move(int step) {
         const int n=int(options.size());
         do { row=(row+n+step)%n; } while(local && row==interfaceRow);
     }
     void toggleScope() {
+        if (row>=graphicsRow) return;
         local=!local;
         if(local && row==interfaceRow) move(1);
     }
@@ -168,6 +198,7 @@ struct Preferences {
 
     // The launcher reads the same three layers in this order.
     int index(int i, bool includeGame) const {
+        if (i>=graphicsRow) return shared.index(i-graphicsRow);
         const auto& o=options[i];
         for (auto layer:{&game,&global,&system}) {
             if (i==interfaceRow && layer!=&global) continue;
@@ -181,6 +212,12 @@ struct Preferences {
         return o.initial;
     }
     void change(int delta) {
+        if (row>=graphicsRow) {
+            int n=int(options[row].choices.size());
+            int choice=delta ? (index(row,false)+n+delta)%n : options[row].initial;
+            failed=!shared.change(row-graphicsRow,choice,delta);
+            return;
+        }
         if (local && row==interfaceRow) return;
         auto& layer=local ? game : global;
         auto next=layer;

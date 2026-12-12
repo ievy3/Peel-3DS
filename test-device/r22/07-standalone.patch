@@ -1,0 +1,50 @@
+--- a/settings.h
++++ b/settings.h
+@@ -58,10 +58,10 @@
+      {"Skipping draws reduces first visits' pauses but some objects may appear late.","일부 그리기를 생략하면 첫 방문 때 덜 멈추지만 물체가 늦게 보일 수 있습니다.","跳过绘制可减少首次卡顿，但物体可能延迟出现。","略過繪製可減少首次停頓，但物件可能較晚出現。"},
+      {{"wait",{"Wait","완료까지 대기","等待","等待"}},{"skip",{"Skip draws","일부 생략","跳过绘制","略過繪製"}}},0},
+     {"peel_accurate_mul", {"Accurate multiplication","정밀 곱셈","精确乘法","精確乘法"},
+-     {"Turning this off can improve speed but may distort graphics. Changes rebuild shaders.","끄면 빨라질 수 있지만 화면이 깨질 수 있습니다. 변경 시 셰이더를 다시 만듭니다.","关闭可能提速但会导致画面异常。切换后需重建着色器。","關閉可能提速但會導致畫面異常。切換後需重建著色器。"}, {off,on},1},
++     {"Turning this off can improve speed but may distort graphics. Changes rebuild shaders.","끄면 빨라질 수 있지만 화면이 깨질 수 있습니다. 변경 시 셰이더를 다시 만듭니다.","关闭可能提速但会导致画面异常。切换后需重建着色器。","關閉可能提速但會導致畫面異常。切換後需重建著色器。"}, {off,on},0},
+     {"peel_shader_cache", {"Shader cache limit","셰이더 캐시 한도","着色器缓存上限","著色器快取上限"},
+      {"Limits the shared driver cache on the SD card for this session.","이번 실행에서 모든 게임이 공유하는 SD 카드의 드라이버 캐시 한도를 정합니다.","本次运行使用的 SD 卡共享驱动缓存上限。","本次執行使用的 SD 卡共用驅動快取上限。"},
+-     {Choice("512M","512 MB"),Choice("1G","1 GB"),Choice("2G","2 GB")},1},
++     {Choice("512M","512 MB"),Choice("1G","1 GB"),Choice("2G","2 GB")},2},
+     // run-peel reads this key for the pause menu. Erasing it inherits BananaOS.
+     {"language", {"Interface language","인터페이스 언어","界面语言","介面語言"},
+      {"Changes the Peel library and pause menu. Game language is set separately below.","Peel 게임 목록과 일시정지 메뉴에 적용됩니다. 게임 언어는 아래에서 따로 설정하세요.","更改 Peel 游戏库和暂停菜单的语言。游戏语言可在下方单独设置。","變更 Peel 遊戲庫和暫停選單的語言。遊戲語言可在下方單獨設定。"},
+--- a/run-peel
++++ b/run-peel
+@@ -133,7 +133,11 @@
+         fi
+     }
+     [ -z "$resolution" ] || add_override citra_resolution_factor "$resolution"
+-    [ "$accurate_mul" != off ] || add_override citra_shaders_accurate_mul disabled
++    # Disabled by default. An explicit global or per-game On must still win.
++    case "$accurate_mul" in
++        on) add_override citra_shaders_accurate_mul enabled ;;
++        *)  add_override citra_shaders_accurate_mul disabled ;;
++    esac
+     [ -z "$language" ] || add_override citra_language_value "$language"
+     [ -z "$upscaling" ] || add_override citra_screen_upscaling "$upscaling"
+     [ -z "$sharpness" ] || add_override citra_screen_upscaling_sharpness "$sharpness"
+@@ -185,7 +189,7 @@
+ case "$vertex_cache" in 1) export PEEL_GL_VERTEX_CACHE=1 PEEL_GL_VERTEX_CACHE_MB=4 ;; esac
+ case "$straight_jumps" in 1) export PEEL_GL_VS_STRAIGHT_JUMPS=1 ;; esac
+ case "$render_pace" in auto|2) export PEEL_GL_RENDER_PACE=$render_pace ;; esac
+-case "$shader_cache_size" in "") shader_cache_size=1G ;; esac
++case "$shader_cache_size" in "") shader_cache_size=2G ;; esac
+ export MESA_SHADER_CACHE_MAX_SIZE=$shader_cache_size
+ case "$fps" in 1) export PEEL_FPS=1 ;; esac
+ case "$gpu_overlap" in 1) ;; *) gpu_overlap=0 ;; esac
+--- a/runtime/core-options.cfg
++++ b/runtime/core-options.cfg
+@@ -19,7 +19,7 @@
+ citra_region_value = "Auto"
+ citra_render_3d = "off"
+ citra_resolution_factor = "1"
+-citra_shaders_accurate_mul = "enabled"
++citra_shaders_accurate_mul = "disabled"
+ citra_swap_screen = "Top"
+ citra_swap_screen_mode = "Toggle"
+ citra_texture_filter = "none"

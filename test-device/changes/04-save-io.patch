@@ -1,0 +1,387 @@
+Source: https://github.com/rfandango/azahar-rf/commit/2e065be850459a13a652da8b37b22c8c7fb62f47
+Peel r21, modified 2026-12-12. See README.md for scope and licenses.
+
+--- a/src/common/file_util.cpp
++++ b/src/common/file_util.cpp
+@@ -60,6 +60,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <dirent.h>
++#include <fcntl.h>
+ #include <pwd.h>
+ #include <unistd.h>
+ typedef struct stat file_stat_t;
+@@ -439,6 +440,48 @@
+     LOG_ERROR(Common_Filesystem, "failed {} --> {}: {}", srcFullPath, destFullPath,
+               GetLastErrorMsg());
+     return false;
++}
++
++bool CanAtomicRename() {
++#if defined(ANDROID) && !defined(HAVE_LIBRETRO_VFS)
++    return AndroidUtils::CanUseRawFS();
++#else
++    return true;
++#endif
++}
++
++bool SyncDirectory(const std::string& path) {
++#if defined(_WIN32) || defined(HAVE_LIBRETRO_VFS)
++    (void)path;
++    return true;
++#else
++    std::string native_path = path;
++#if defined(ANDROID)
++    if (!AndroidUtils::CanUseRawFS()) {
++        return true;
++    }
++    native_path = AndroidUtils::TranslateFilePath(path);
++#endif
++    if (native_path.empty()) {
++        return false;
++    }
++    int dir_fd = ::open(native_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++    if (dir_fd < 0) {
++        return false;
++    }
++    int ret;
++    do {
++        ret = ::fsync(dir_fd);
++    } while (ret < 0 && errno == EINTR);
++    const int saved_errno = errno;
++    ::close(dir_fd);
++    if (ret < 0 && saved_errno != EINVAL && saved_errno != EROFS) {
++        LOG_ERROR(Common_Filesystem, "fsync directory {} failed: {}", native_path,
++                  strerror(saved_errno));
++        return false;
++    }
++    return true;
++#endif
+ }
+ 
+ bool Copy(const std::string& srcFilename, const std::string& destFilename) {
+@@ -1449,6 +1492,36 @@
+     return m_good;
+ }
+ 
++bool IOFile::Sync() {
++    if (!Flush()) {
++        return false;
++    }
++#if defined(HAVE_LIBRETRO_VFS)
++    return true;
++#elif defined(_WIN32)
++    if (_commit(_fileno(m_file)) != 0 && errno != EINVAL) {
++        m_good = false;
++        return false;
++    }
++    return true;
++#else
++    const int fd = GetFd();
++    if (fd < 0) {
++        return true;
++    }
++    int ret;
++    do {
++        ret = ::fsync(fd);
++    } while (ret < 0 && errno == EINTR);
++    if (ret < 0 && errno != EINVAL && errno != EROFS && errno != EBADF) {
++        LOG_ERROR(Common_Filesystem, "fsync failed on {}: {}", filename, strerror(errno));
++        m_good = false;
++        return false;
++    }
++    return true;
++#endif
++}
++
+ std::size_t IOFile::ReadImpl(void* data, std::size_t length, std::size_t elem_size) {
+     const Common::FrameTrace::Scope trace{Common::FrameTrace::Cat::FileRead};
+     if (!IsOpen()) {
+@@ -1464,7 +1537,7 @@
+ 
+     std::size_t read = FREAD(data, elem_size, length, m_file);
+     if (read != length) {
+-        m_good = FERROR(m_file) != 0;
++        m_good = FERROR(m_file) == 0;
+     }
+     return read;
+ }
+@@ -1518,12 +1591,22 @@
+     int64_t rv = FREAD(data, 1, byte_count, m_file);
+     FSEEK(m_file, pos, RETRO_VFS_SEEK_POSITION_START);
+     read = static_cast<std::size_t>(rv);
+-#else
++    if (read != byte_count) {
++        m_good = FERROR(m_file) == 0;
++    }
++#elif defined(_WIN32)
+     read = pread(fileno(m_file), data, byte_count, offset);
+-#endif
+-    if (read != byte_count) {
+-        m_good = FERROR(m_file) != 0;
+-    }
++    if (read == std::numeric_limits<std::size_t>::max()) {
++        m_good = false;
++    }
++#else
++    const ssize_t rv = pread(fileno(m_file), data, byte_count, offset);
++    if (rv < 0) {
++        m_good = false;
++        return std::numeric_limits<std::size_t>::max();
++    }
++    read = static_cast<std::size_t>(rv);
++#endif
+ 
+     return read;
+ }
+@@ -1547,7 +1630,7 @@
+     written = std::fwrite(data, elem_size, length, m_file);
+ #endif
+     if (written != length) {
+-        m_good = FERROR(m_file) != 0;
++        m_good = false;
+     }
+     return written;
+ }
+--- a/src/common/file_util.h
++++ b/src/common/file_util.h
+@@ -154,6 +154,12 @@
+ // Renames file srcFullPath to destFullPath, returns true on success
+ bool Rename(const std::string& srcFullPath, const std::string& destFullPath);
+ 
++// Returns true when Rename() atomically replaces an existing destination file on this backend
++[[nodiscard]] bool CanAtomicRename();
++
++// Flushes directory metadata (e.g. after atomic Rename) to stable storage on POSIX/Android RawFS
++bool SyncDirectory(const std::string& path);
++
+ // Copies file srcFilename to destFilename, returns true on success
+ bool Copy(const std::string& srcFilename, const std::string& destFilename);
+ 
+@@ -405,6 +411,10 @@
+         return Forward(&IOFileBase::Flush);
+     }
+ 
++    virtual bool Sync() {
++        return Forward(&IOFileBase::Sync);
++    }
++
+     virtual void Clear() {
+         Forward(&IOFileBase::Clear);
+     }
+@@ -630,6 +640,7 @@
+     u64 GetSize() const override;
+     bool Resize(u64 size) override;
+     bool Flush() override;
++    bool Sync() override;
+ 
+     // clear error state
+     void Clear() override;
+@@ -675,12 +686,17 @@
+         ar & flags;
+         u64 pos;
+         if (Archive::is_saving::value) {
++            if (IsOpen()) {
++                Flush();
++            }
+             pos = Tell();
+         }
+         ar & pos;
+         if (Archive::is_loading::value) {
+-            Open();
+-            Seek(pos, SEEK_SET);
++            if (Open()) {
++                const u64 sz = GetSize();
++                Seek(std::min(pos, sz), SEEK_SET);
++            }
+         }
+     }
+     friend class boost::serialization::access;
+--- a/src/core/file_sys/archive_source_sd_savedata.cpp
++++ b/src/core/file_sys/archive_source_sd_savedata.cpp
+@@ -8,6 +8,7 @@
+ #include "common/logging/log.h"
+ #include "core/file_sys/archive_artic.h"
+ #include "core/file_sys/archive_source_sd_savedata.h"
++#include "core/file_sys/disk_archive.h"
+ #include "core/file_sys/errors.h"
+ #include "core/file_sys/savedata_archive.h"
+ #include "core/hle/service/fs/archive.h"
+@@ -87,14 +88,27 @@
+         FileUtil::DeleteDirRecursively(concrete_mount_point);
+         FileUtil::CreateFullPath(concrete_mount_point);
+ 
+-        // Write the format metadata
+-        std::string metadata_path = GetSaveDataMetadataPath(mount_point, program_id);
+-        FileUtil::IOFile file(metadata_path, "wb");
+-
+-        if (file.IsOpen()) {
+-            file.WriteBytes(&format_info, sizeof(format_info));
+-            return ResultSuccess;
++        // Write the format metadata atomically
++        const std::string metadata_path = GetSaveDataMetadataPath(mount_point, program_id);
++        const bool use_tmp = FileUtil::CanAtomicRename();
++        const std::string write_path =
++            use_tmp ? (metadata_path + ".azahar_tmp") : metadata_path;
++        FileUtil::IOFile file(write_path, "wb");
++        if (!file.IsOpen() || file.WriteBytes(&format_info, sizeof(format_info)) != sizeof(format_info) ||
++            !file.Sync() || !file.Close()) {
++            file.Close();
++            if (use_tmp) {
++                FileUtil::Delete(write_path);
++            }
++            LOG_ERROR(Service_FS, "Failed to write format metadata {}", metadata_path);
++            return ResultInsufficientSpace;
+         }
++        if (use_tmp && !FileUtil::Rename(write_path, metadata_path)) {
++            FileUtil::Delete(write_path);
++            LOG_ERROR(Service_FS, "Failed to commit format metadata {}", metadata_path);
++            return ResultInsufficientSpace;
++        }
++        FileUtil::SyncDirectory(std::string(FileUtil::GetParentPath(metadata_path)));
+         return ResultSuccess;
+     }
+ }
+--- a/src/core/file_sys/disk_archive.cpp
++++ b/src/core/file_sys/disk_archive.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include <algorithm>
+ #include <iterator>
++#include <limits>
+ #include <memory>
+ #include "common/archives.h"
+ #include "common/common_types.h"
+@@ -23,8 +24,14 @@
+     if (!mode.read_flag)
+         return ResultInvalidOpenFlags;
+ 
+-    file->Seek(offset, SEEK_SET);
+-    return file->ReadBytes(buffer, length);
++    if (!file->Seek(static_cast<s64>(offset), SEEK_SET)) {
++        return ResultFileNotFound;
++    }
++    const std::size_t read = file->ReadBytes(buffer, length);
++    if (read == std::numeric_limits<std::size_t>::max() || !file->IsGood()) {
++        return ResultFileNotFound;
++    }
++    return read;
+ }
+ 
+ ResultVal<std::size_t> DiskFile::Write(const u64 offset, const std::size_t length, const bool flush,
+@@ -32,10 +39,20 @@
+     if (!mode.write_flag)
+         return ResultInvalidOpenFlags;
+ 
+-    file->Seek(offset, SEEK_SET);
+-    std::size_t written = file->WriteBytes(buffer, length);
+-    if (flush)
+-        file->Flush();
++    if (!file->Seek(static_cast<s64>(offset), SEEK_SET)) {
++        LOG_ERROR(Service_FS, "Seek failed writing {} at offset 0x{:x}", file->Filename(), offset);
++        return ResultInsufficientSpace;
++    }
++    const std::size_t written = file->WriteBytes(buffer, length);
++    if (written != length || !file->IsGood()) {
++        LOG_ERROR(Service_FS, "Write failed on {}: requested={}, written={}", file->Filename(),
++                  length, written);
++        return ResultInsufficientSpace;
++    }
++    if (flush && !file->Flush()) {
++        LOG_ERROR(Service_FS, "Flush failed writing {}", file->Filename());
++        return ResultInsufficientSpace;
++    }
+     return written;
+ }
+ 
+@@ -44,8 +61,10 @@
+ }
+ 
+ bool DiskFile::SetSize(const u64 size) const {
+-    file->Resize(size);
+-    file->Flush();
++    if (!file->Resize(size) || !file->Flush()) {
++        LOG_ERROR(Service_FS, "SetSize({}) failed on {}", size, file->Filename());
++        return false;
++    }
+     return true;
+ }
+ 
+--- a/src/core/file_sys/savedata_archive.cpp
++++ b/src/core/file_sys/savedata_archive.cpp
+@@ -234,7 +234,9 @@
+ 
+     if (size == 0) {
+         if (allow_zero_size_create) {
+-            FileUtil::CreateEmptyFile(full_path);
++            if (!FileUtil::CreateEmptyFile(full_path)) {
++                return ResultInsufficientSpace;
++            }
+             return ResultSuccess;
+         } else {
+             LOG_DEBUG(Service_FS, "Zero-size file is not supported");
+@@ -245,10 +247,13 @@
+     FileUtil::IOFile file(full_path, "wb");
+     // Creates a sparse file (or a normal file on filesystems without the concept of sparse files)
+     // We do this by seeking to the right size, then writing a single null byte.
+-    if (file.Seek(size - 1, SEEK_SET) && file.WriteBytes("", 1) == 1) {
+-        return ResultSuccess;
+-    }
+-
++    if (file.IsOpen() && file.Seek(static_cast<s64>(size - 1), SEEK_SET) &&
++        file.WriteBytes("", 1) == 1 && file.IsGood() && file.Flush() && file.Close()) {
++        return ResultSuccess;
++    }
++
++    file.Close();
++    FileUtil::Delete(full_path);
+     LOG_ERROR(Service_FS, "Too large file");
+     return Result(ErrorDescription::TooLarge, ErrorModule::FS, ErrorSummary::OutOfResource,
+                   ErrorLevel::Info);
+--- a/src/core/hle/service/fs/file.cpp
++++ b/src/core/hle/service/fs/file.cpp
+@@ -290,21 +290,30 @@
+ 
+     if (!backend->AllowsCachedReads() && !Settings::values.async_fs_operations) {
+         IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
++        if (!backend->SetSize(size)) {
++            rb.Push(FileSys::ResultInsufficientSpace);
++            return;
++        }
+         file->size = size;
+-        backend->SetSize(size);
+         rb.Push(ResultSuccess);
+         return;
+     }
+ 
++    struct AsyncSetSizeData {
++        bool ok{false};
++    };
++    auto async_data = std::make_shared<AsyncSetSizeData>();
+     ctx.RunAsync(
+-        [file, size, this](Kernel::HLERequestContext& ctx) {
+-            file->size = size;
+-            backend->SetSize(size);
++        [file, size, async_data, this](Kernel::HLERequestContext& ctx) {
++            async_data->ok = backend->SetSize(size);
++            if (async_data->ok) {
++                file->size = size;
++            }
+             return 0;
+         },
+-        [](Kernel::HLERequestContext& ctx) {
++        [async_data](Kernel::HLERequestContext& ctx) {
+             IPC::RequestBuilder rb(ctx, 1, 0);
+-            rb.Push(ResultSuccess);
++            rb.Push(async_data->ok ? ResultSuccess : FileSys::ResultInsufficientSpace);
+         },
+         true);
+ }
+@@ -352,6 +361,7 @@
+         IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+         backend->Flush();
+         rb.Push(ResultSuccess);
++        return;
+     }
+ 
+     ctx.RunAsync(

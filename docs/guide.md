@@ -40,11 +40,23 @@ Press **X** in the library for defaults. Press **Y** inside settings to switch t
 | [Graphics](../assets/screenshots/graphics-en.png) | SGSR sharpness, texture sampling, 30 FPS pacing, shader compilation, accurate multiplication and the shared shader cache limit |
 | [System](../assets/screenshots/system-en.png) | Interface language, 3DS language, region, console model and emulated CPU clock |
 | Controls | Right stick mode, dead zone and microphone noise |
+| Graphics & mods | Vertex shader dedup, vertex W depth, bottom resolution, bottom image reuse, shader log and title-specific mods |
+
+Peel plays short sounds for moving, selecting and going back. It follows the BananaOS menu sounds setting.
 
 - **Start at 1×.** Internal resolution ranges from 0.75× to 2× in 0.25× steps. Try 0.75× if rendering is slow. For a sharper picture, try 1× with SGSR before increasing resolution. SGSR filters the finished image.
 - **Keep the picture in proportion.** Top screen fit only changes how the image fills the panel. Choose Keep aspect, Stretch, Crop sides or Half-way. The two controls on the lower library screen adjust the selected game directly.
 - **Motion.** Auto frame skip starts on. It can help a slow game keep up by showing fewer distinct frames. Leave 30 FPS pacing on Auto initially. Zest Light frame generation starts off. It interpolates top-screen frames without speeding up the game.
 - **Language.** Press **X → R → R → Interface language**. Follow BananaOS or select English, 한국어, 简体中文 or 繁體中文. The library changes immediately and the pause menu follows on the next launch. This is app-wide. **3DS language** separately offers 12 console languages for games that support them.
+
+## Graphics and mod profiles
+
+Press **X → L** in the library or **F → X** in a game. Both menus use the same files. On this page the scope is fixed for each row. A dash means the picker could not read the title ID. Try the pause menu in that case. Left and right change a value. Save your game, quit and relaunch. The graphics switches apply to all games. **Game Mods** selects one profile per title.
+
+- **Bottom Resolution** follows the main scale by default. Select 0.75× for 240×180 on a 320×240 lower screen. Shared or unidentified render targets can keep the main scale. **Reuse Bottom** skips compositing an unchanged lower layer when the two screens do not overlap.
+- **Vertex Shader Dedup** and **Vertex W Depth** are on by default. Changing them can start a separate cache. If depth ordering looks wrong, try turning off Vertex W Depth. In the library, accurate multiplication defaults to off and the driver cache limit to 2 GB.
+- **Game Mods** defaults to Off. Select **Legacy** for the previous Azahar search order. For a named profile, place your own files under `peel/save/Azahar/load/mods/<TITLE_ID>/peel/<name>/` on the first card. Use the 16-digit ID on the menu. An existing `3ds-dev/save/` can replace `peel/save/`. A profile accepts `romfs/`, `romfs_ext/` and at most one `code.ips` or `code.bps` at its root or in `exefs/`. Profiles with conflicting code patches are hidden. If a patch prevents startup, close Peel and write `.off` on one line in `peel/.active` under that title ID.
+- **Shader Log** writes `peel-gles.log` in the save root on normal exit. First visits can stall even with the new options. In the library, Skip draws may shorten waits but some objects can appear late.
 
 ## Saves, troubleshooting and removal
 

@@ -6,3 +6,8 @@
 *.ttf binary
 # Preserve upstream license notices byte for byte in the install ZIP.
 vendor/*.txt -text -whitespace
+
+*.py text eol=lf
+*.patch -text -whitespace
+run-peel text eol=lf
+runtime/core-options.cfg text eol=lf

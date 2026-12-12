@@ -1,0 +1,267 @@
+#!/bin/sh
+# Launch the installed Peel frontend with its bundled AArch64 libretro core.
+set -u
+
+if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+    echo "Usage: run-peel <existing game file>" >&2
+    exit 2
+fi
+
+runtime=$(CDPATH= cd -- "$(dirname -- "$0")/runtime" && pwd) || exit 1
+frontend=$runtime/peel
+core=$runtime/azahar_libretro.so
+if [ ! -x "$frontend" ] || [ ! -r "$core" ]; then
+    echo "Peel runtime is missing" >&2
+    exit 1
+fi
+
+state=/data/peel
+legacy=/data/3ds-dev
+PEEL_SAVE=$state/save
+PEEL_SYSTEM=$state/system
+MESA_SHADER_CACHE_DIR=$state/mesa
+PEEL_OPTS=$runtime/core-options.cfg
+[ ! -d "$legacy/save" ] || PEEL_SAVE=$legacy/save
+[ ! -d "$legacy/system" ] || PEEL_SYSTEM=$legacy/system
+[ ! -d "$legacy/mesa" ] || MESA_SHADER_CACHE_DIR=$legacy/mesa
+[ ! -f "$legacy/core-options.cfg" ] || PEEL_OPTS=$legacy/core-options.cfg
+[ ! -f "$state/core-options.cfg" ] || PEEL_OPTS=$state/core-options.cfg
+
+# Apply menu overrides to a per-launch copy. The selected Peel options file stays intact.
+settings=${BANANA_DATA:-/data/banana}/settings.conf
+menu_language=en
+# Zest frame generation for the top screen: off unless the menu (or the caller) turns it on.
+framegen=${PEEL_TOP_FRAMEGEN:-0}
+# Screen fit: keep the 3DS aspect unless the menu (or the caller) picks another fit (stretch, crop, half).
+screen_fit=${PEEL_SCREEN_FIT:-aspect}
+# 8.2 speed features, on unless settings.conf (or the caller) turns them off. No menu row: edit settings.conf by hand,
+# peel_fs_hoist = off / peel_gpu_overlap = off (no line = on). Only the value 1 turns a feature on.
+#   fs_hoist: the core leaves out the second rounding of already-rounded colours (PEEL_GL_FS_CONFIG_HOIST, own
+#   '-reround' shader cache files). gpu_overlap: Peel Mesa lets the next frame's vertex/tiler job run while the previous
+#   fragment job is still drawing (PAN_JM_OVERLAP, given to the game process only).
+fs_hoist=${PEEL_GL_FS_CONFIG_HOIST:-1}
+gpu_overlap=${PAN_JM_OVERLAP:-1}
+# Core GL rendering features, same on/off rules as fs_hoist.
+vs_uniforms=${PEEL_GL_VS_DIRECT_UNIFORMS:-1}
+keep_attachments=${PEEL_GL_KEEP_ATTACHMENTS:-1}
+vertex_cache=${PEEL_GL_VERTEX_CACHE:-1}
+straight_jumps=${PEEL_GL_VS_STRAIGHT_JUMPS:-1}
+# Render pace: auto unless the caller or settings.conf chooses off or 2 (default changed to auto in v8.4).
+render_pace=${PEEL_GL_RENDER_PACE:-auto}
+fps=${PEEL_FPS:-}
+# First-visit freezes: 2 = wait for each new shader (default), 3 = may leave out big draws for up to 40 ms a frame (settings.conf peel_shader_freeze = skip).
+async_shaders=${AZAHAR_GL_ASYNC_SHADERS:-2}
+shader_cache_size=${MESA_SHADER_CACHE_MAX_SIZE:-}
+unset PEEL_GL_FS_CONFIG_HOIST PAN_JM_OVERLAP PEEL_GL_VS_DIRECT_UNIFORMS PEEL_GL_KEEP_ATTACHMENTS
+unset PEEL_GL_VERTEX_CACHE PEEL_GL_VERTEX_CACHE_MB PEEL_GL_VERTEX_CACHE_LOG PEEL_GL_VS_STRAIGHT_JUMPS PEEL_GL_RENDER_PACE
+unset PEEL_FPS MESA_SHADER_CACHE_MAX_SIZE AZAHAR_GL_ASYNC_SHADERS
+
+defaults=$state/settings.conf
+profile=${PEEL_GAME_SETTINGS:-/dev/null}
+[ -r "$settings" ] || settings=/dev/null
+[ -r "$defaults" ] || defaults=/dev/null
+[ -r "$profile" ] || profile=/dev/null
+if [ -r "$settings" ]; then
+    peel_setting() {
+        awk -v key="$1" '
+            { eq = index($0, "=") }
+            eq {
+                name = substr($0, 1, eq - 1)
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", name)
+                if (name == key) value = substr($0, eq + 1)
+            }
+            END {
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+                if (value ~ /^".*"$/ || value ~ /^\047.*\047$/)
+                    value = substr(value, 2, length(value) - 2)
+                print value
+            }
+        ' "$settings" "$defaults" "$profile"
+    }
+    # The pause menu follows the OS UI, independently of the emulated 3DS language.
+    case $(peel_setting language) in ko) menu_language=ko ;; zh-cn) menu_language=zh-cn ;; zh-hant) menu_language=zh-hant ;; esac
+    case $(peel_setting peel_framegen) in on) framegen=1 ;; off) framegen=0 ;; esac
+    case $(peel_setting peel_screen_fit) in aspect|stretch|crop|half) screen_fit=$(peel_setting peel_screen_fit) ;; esac
+    case $(peel_setting peel_fs_hoist) in on) fs_hoist=1 ;; off) fs_hoist=0 ;; esac
+    case $(peel_setting peel_gpu_overlap) in on) gpu_overlap=1 ;; off) gpu_overlap=0 ;; esac
+    case $(peel_setting peel_vs_uniforms) in on) vs_uniforms=1 ;; off) vs_uniforms=0 ;; esac
+    case $(peel_setting peel_keep_attachments) in on) keep_attachments=1 ;; off) keep_attachments=0 ;; esac
+    case $(peel_setting peel_vertex_cache) in on) vertex_cache=1 ;; off) vertex_cache=0 ;; esac
+    case $(peel_setting peel_straight_jumps) in on) straight_jumps=1 ;; off) straight_jumps=0 ;; esac
+    case $(peel_setting peel_render_pace) in off) render_pace=off ;; auto) render_pace=auto ;; 2) render_pace=2 ;; esac
+    case $(peel_setting peel_shader_cache) in 512M|1G|2G) shader_cache_size=$(peel_setting peel_shader_cache) ;; esac
+    case $(peel_setting peel_fps) in on) fps=1 ;; esac
+    case $(peel_setting peel_shader_freeze) in wait) async_shaders=2 ;; skip) async_shaders=3 ;; esac
+    # Precise multiplication: the Settings value, then this game's own line in peel-per-game-accmul.conf ("<ROM file name> = on|off").
+    accurate_mul=$(peel_setting peel_accurate_mul)
+    game_accmul=$(awk -v rom="${1##*/}" '{ off = 0; t = $0; while ((i = index(t, " = ")) > 0) { off += i; t = substr(t, i + 1) } if (off && substr($0, 1, off - 1) == rom) v = substr($0, off + 3) } END { gsub(/[[:space:]]/, "", v); print v }' "$(dirname "$settings")/peel-per-game-accmul.conf" 2>/dev/null)
+    case "$game_accmul" in on|off) accurate_mul=$game_accmul ;; esac
+    resolution=$(peel_setting peel_resolution)
+    upscaling=$(peel_setting peel_upscaling)
+    language=$(peel_setting peel_language)
+    sharpness=$(peel_setting peel_sharpness)
+    region=$(peel_setting peel_region)
+    model=$(peel_setting peel_model)
+    cpu_clock=$(peel_setting peel_cpu_clock)
+    texture_sampling=$(peel_setting peel_texture_sampling)
+    right_stick=$(peel_setting peel_right_stick)
+    deadzone=$(peel_setting peel_deadzone)
+    mic=$(peel_setting peel_mic)
+    case "$resolution" in 0.75|1|1.25|1.5|1.75|2) ;; *) resolution= ;; esac
+    case "$upscaling" in off|sgsr1|sgsr1_edge) ;; *) upscaling= ;; esac
+    case "$language" in
+        English|Japanese|French|Spanish|German|Italian|Dutch|Portuguese|Russian|Korean|"Traditional Chinese"|"Simplified Chinese") ;;
+        *) language= ;;
+    esac
+    case "$sharpness" in 50|100|150|200) ;; *) sharpness= ;; esac
+    case "$region" in Auto|Japan|USA|Europe|Australia|China|Korea|Taiwan) ;; *) region= ;; esac
+    case "$cpu_clock" in 50|75|100|125|150) ;; *) cpu_clock= ;; esac
+    case "$texture_sampling" in GameControlled|NearestNeighbor|Linear) ;; *) texture_sampling= ;; esac
+    case "$right_stick" in c_stick_and_touchscreen|touchscreen_pointer|c_stick) ;; *) right_stick= ;; esac
+    case "$deadzone" in 0|5|10|15|20|25|30|35) ;; *) deadzone= ;; esac
+    case "$mic" in none|static_noise) ;; *) mic= ;; esac
+    overrides=
+    override_keys=
+    add_override() {
+        if [ -n "$overrides" ]; then
+            overrides="$overrides
+$1 = \"$2\""
+            override_keys="$override_keys $1"
+        else
+            overrides="$1 = \"$2\""
+            override_keys=$1
+        fi
+    }
+    [ -z "$resolution" ] || add_override citra_resolution_factor "$resolution"
+    # Disabled by default. An explicit global or per-game On must still win.
+    case "$accurate_mul" in
+        on) add_override citra_shaders_accurate_mul enabled ;;
+        *)  add_override citra_shaders_accurate_mul disabled ;;
+    esac
+    [ -z "$language" ] || add_override citra_language_value "$language"
+    [ -z "$upscaling" ] || add_override citra_screen_upscaling "$upscaling"
+    [ -z "$sharpness" ] || add_override citra_screen_upscaling_sharpness "$sharpness"
+    [ -z "$region" ] || add_override citra_region_value "$region"
+    case "$model" in
+        new) add_override citra_is_new_3ds "New 3DS" ;;
+        old) add_override citra_is_new_3ds "Old 3DS" ;;
+    esac
+    [ -z "$cpu_clock" ] || add_override citra_cpu_clock_percentage "$cpu_clock"
+    [ -z "$texture_sampling" ] || add_override citra_texture_sampling "$texture_sampling"
+    [ -z "$right_stick" ] || add_override citra_analog_function "$right_stick"
+    [ -z "$deadzone" ] || add_override citra_analog_deadzone "$deadzone"
+    [ -z "$mic" ] || add_override citra_input_type "$mic"
+    if [ -n "$overrides" ]; then
+        if override=$(mktemp /run/peel-options.XXXXXX); then
+            trap 'rm -f "$override"' EXIT
+            if awk -v add="$overrides" -v keys="$override_keys" '
+                BEGIN {
+                    print add
+                    split(keys, keylist, " ")
+                    for (i in keylist) wanted[keylist[i]] = 1
+                }
+                {
+                    eq = index($0, "=")
+                    if (eq) {
+                        name = substr($0, 1, eq - 1)
+                        gsub(/^[[:space:]]+|[[:space:]]+$/, "", name)
+                        if (name in wanted) next
+                    }
+                    print
+                }
+            ' "$PEEL_OPTS" > "$override"; then
+                PEEL_OPTS=$override
+            else
+                echo "Could not apply Peel settings to $PEEL_OPTS" >&2
+            fi
+        fi
+    fi
+fi
+PEEL_MENU_LANGUAGE=$menu_language
+case "$framegen" in 1) ;; *) framegen=0 ;; esac
+PEEL_TOP_FRAMEGEN=$framegen
+case "$screen_fit" in stretch|crop|half) ;; *) screen_fit=aspect ;; esac
+PEEL_SCREEN_FIT=$screen_fit
+export PEEL_MENU_LANGUAGE PEEL_TOP_FRAMEGEN PEEL_SCREEN_FIT
+case "$fs_hoist" in 1) export PEEL_GL_FS_CONFIG_HOIST=1 ;; esac
+case "$vs_uniforms" in 1) export PEEL_GL_VS_DIRECT_UNIFORMS=1 ;; esac
+case "$keep_attachments" in 1) export PEEL_GL_KEEP_ATTACHMENTS=1 ;; esac
+case "$vertex_cache" in 1) export PEEL_GL_VERTEX_CACHE=1 PEEL_GL_VERTEX_CACHE_MB=4 ;; esac
+case "$straight_jumps" in 1) export PEEL_GL_VS_STRAIGHT_JUMPS=1 ;; esac
+case "$render_pace" in auto|2) export PEEL_GL_RENDER_PACE=$render_pace ;; esac
+case "$shader_cache_size" in "") shader_cache_size=2G ;; esac
+export MESA_SHADER_CACHE_MAX_SIZE=$shader_cache_size
+case "$fps" in 1) export PEEL_FPS=1 ;; esac
+case "$gpu_overlap" in 1) ;; *) gpu_overlap=0 ;; esac
+
+HOME=$state
+XDG_CONFIG_HOME=$state
+# Peel uses its bundled Mesa. Regular apps and the menu use the base OS graphics stack.
+LD_LIBRARY_PATH="$runtime/mesa${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+GBM_BACKENDS_PATH=$runtime/mesa/gbm
+PEEL_LOG=$state/last.log
+export HOME XDG_CONFIG_HOME MESA_SHADER_CACHE_DIR LD_LIBRARY_PATH GBM_BACKENDS_PATH
+export PEEL_SAVE PEEL_SYSTEM PEEL_OPTS PEEL_LOG
+export AZAHAR_GL_RENDER_THREAD=1 AZAHAR_VIDEO_CLOCK_GOVERNOR=1
+export AZAHAR_GL_PROGRAM_CAP=160 AZAHAR_GL_PROGRAM_MEM_MB=170 AZAHAR_GPU_FORGET_AFTER=8
+export AZAHAR_GL_RT_LATE_PRESENT=1 AZAHAR_GL_WRITE_WAIT=1 AZAHAR_VS_BOOL_SPECIALIZATION=1
+export AZAHAR_CRO_BATCH_INVALIDATE=1 AZAHAR_GPU_FIRST_LOOK=2 AZAHAR_GPU_LOOK_EVERY=4
+export AZAHAR_GL_COPY_TILES="${AZAHAR_GL_COPY_TILES:-1}" AZAHAR_GL_HOST_DEPTH="${AZAHAR_GL_HOST_DEPTH:-1}"
+export PEEL_GLES_SEPARABLE_SHADERS="${PEEL_GLES_SEPARABLE_SHADERS:-0}"
+# r14 defaults: streaming ring, direct fragment uniforms, half-width 3D targets, invalidation memo,
+# background shader builds on a second context. Each can be turned off from the environment.
+export PEEL_GL_STREAM_RING="${PEEL_GL_STREAM_RING:-1}" PEEL_GL_DIRECT_FS_UNIFORMS="${PEEL_GL_DIRECT_FS_UNIFORMS:-1}"
+export AZAHAR_GL_HALF_SCALE_TARGETS="${AZAHAR_GL_HALF_SCALE_TARGETS:-1}" AZAHAR_GL_INVALIDATE_MEMO="${AZAHAR_GL_INVALIDATE_MEMO:-1}"
+case "$async_shaders" in 2|3) ;; *) async_shaders=2 ;; esac
+export AZAHAR_GL_ASYNC_SHADERS=$async_shaders
+# v8.6 (frame-skip rebuild): automatic frame skip (user decision 2026-12-12). When the handheld falls behind the game, every other
+# image is left out (the game itself keeps full speed); screens that keep up are not touched. Off: settings.conf
+# peel_frameskip = off, or PEEL_GL_FRAMESKIP=0 from the environment.
+frameskip=${PEEL_GL_FRAMESKIP:-1}
+[ ! -r "$settings" ] || case $(awk -F= '{gsub(/[[:space:]]/,"",$1); gsub(/[[:space:]"]/,"",$2)} $1=="peel_frameskip"{v=$2} END{print v}' "$settings" "$defaults" "$profile") in off) frameskip=0 ;; on) frameskip=1 ;; esac
+case "$frameskip" in 1) export PEEL_GL_FRAMESKIP=1 PEEL_FS_KEEP_FILLS=1 ;; *) unset PEEL_GL_FRAMESKIP ;; esac
+# v8.6 (frame-skip rebuild): draw-command savings measured with frame skip (picture unchanged).
+export PEEL_GLTHREAD_BATCHES="${PEEL_GLTHREAD_BATCHES:-64}" PEEL_PICA_SW_VERTEX_MEMO="${PEEL_PICA_SW_VERTEX_MEMO:-1}" PEEL_PICA_VS_WORKERS="${PEEL_PICA_VS_WORKERS:-1}" PEEL_WORK_RULES_DORMANT="${PEEL_WORK_RULES_DORMANT:-1}" PEEL_GL_APPLY_LEAN="${PEEL_GL_APPLY_LEAN:-1}" PEEL_GL_VERTEX_BINDING="${PEEL_GL_VERTEX_BINDING:-1}" PEEL_GL_FLUSH_FAST_NEG="${PEEL_GL_FLUSH_FAST_NEG:-1}" PEEL_GL_INDEX_ONE_PASS="${PEEL_GL_INDEX_ONE_PASS:-1}" PEEL_GL_FBH_INVALIDATE_SKIP="${PEEL_GL_FBH_INVALIDATE_SKIP:-1}" PEEL_GL_COMPOSE_NODRAIN="${PEEL_GL_COMPOSE_NODRAIN:-1}" PAN_GLTHREAD_ASYNC_FENCE="${PAN_GLTHREAD_ASYNC_FENCE:-1}" PEEL_PICA_GS_FASTEMIT="${PEEL_PICA_GS_FASTEMIT:-1}" PEEL_GL_SMALL_DRAWS="${PEEL_GL_SMALL_DRAWS:-6}"
+# Mesa driver shader cache packed into a few files: on exFAT one small file takes 128 KB, so the multi-file
+# cache was full at 8192 entries (29 MB of data) and kept evicting. 0 from the environment = old layout.
+export MESA_DISK_CACHE_DATABASE="${MESA_DISK_CACHE_DATABASE:-1}"
+# bundle1 (core cand4 + Peel Mesa with the glthread keep-range patch). Each can be turned off from the environment.
+# Ring fence skip: the core no longer asks the GPU about the fence of eight frames ago (user decision 2026-12-06: on).
+export PEEL_GL_RING_FENCE_SKIP="${PEEL_GL_RING_FENCE_SKIP:-1}"
+# Mesa glthread keeps the index range Azahar already computed (1 = keep, 0 = old behaviour, 2 = keep and verify, slow, tests only).
+export PAN_GLTHREAD_KEEP_RANGE="${PAN_GLTHREAD_KEEP_RANGE:-1}"
+# Core default (no line needed): PEEL_GL_INDEX_SINGLE_READ=1 reads the indices of a draw once. 0 = old double read.
+# Shader freeze mode 3 is now the menu setting "First-visit freezes" (settings.conf peel_shader_freeze = skip). Other switches, OFF by default:
+#   Shader freeze mode 3 = AZAHAR_GL_ASYNC_SHADERS=3. A draw to a screen-sized target may be left out while its program
+#   is still compiling, so first-visit freezes shrink but pieces pop in late (cand3 core and newer only).
+#   AZAHAR_GL_ASYNC_BUDGET_MS = milliseconds per frame that mode 3 may leave out (core default 40);
+#   AZAHAR_GL_ASYNC_WORKERS = shader compile threads (core default 2, 1 to 3).
+#export AZAHAR_GL_ASYNC_BUDGET_MS="${AZAHAR_GL_ASYNC_BUDGET_MS:-40}"
+# Peel Mesa: keep buffer mappings cached and run GL on its own thread (environment, not drirc, so the shader cache keys stay).
+export PAN_BO_KEEP_MAP="${PAN_BO_KEEP_MAP:-1}" PAN_BO_CACHE_NO_LABEL="${PAN_BO_CACHE_NO_LABEL:-1}"
+export PAN_GLTHREAD_SAFE="${PAN_GLTHREAD_SAFE:-1}" mesa_glthread="${mesa_glthread:-true}"
+
+mkdir -p "$state" "$PEEL_SAVE" "$PEEL_SYSTEM" "$MESA_SHADER_CACHE_DIR" /data/screenshots || exit 1
+[ ! -f "$PEEL_LOG" ] || mv -f "$PEEL_LOG" "$state/last.1.log"
+
+# PAN_JM_OVERLAP goes to the game process only (the subshell becomes Peel by exec, so game_pid is Peel's pid).
+(
+    [ "$gpu_overlap" = 1 ] && export PAN_JM_OVERLAP=1
+    exec "$frontend" "$core" "$1" </dev/null
+) &
+game_pid=$!
+trap 'kill -TERM "$game_pid" 2>/dev/null || :' HUP INT TERM
+# Keep the guard from the tested launcher. A failed read must never kill the game.
+while kill -0 "$game_pid" 2>/dev/null; do
+    if awk '
+        /^MemAvailable:/ { available = $2 }
+        /^SwapFree:/ { swap = $2 }
+        END { exit !(available > 0 && (available < 15000 || available + swap * 0.6 < 60000)) }
+    ' /proc/meminfo 2>/dev/null; then
+        printf '%s Low memory, stopping Peel\n' "$(date)" >> "$state/guard.log"
+        kill -TERM "$game_pid" 2>/dev/null || :
+        break
+    fi
+    sleep 0.5
+done
+wait "$game_pid"
