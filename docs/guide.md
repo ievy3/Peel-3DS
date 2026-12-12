@@ -1,0 +1,62 @@
+# Peel 3DS · User guide
+
+[Installation](../README.md#install-on-bananaos-070) · **English** · [한국어](guide.ko.md) · [简体中文](guide.zh-CN.md)
+
+## Start here
+
+Open **Apps → Peel 3DS**. Browse on the upper screen and use the lower screen to launch a game, change its resolution or adjust the picture. The bundled graphics libraries load only for Peel. Your system graphics driver and kernel stay in place.
+
+If you see `store/store/`, extract the ZIP one level higher. The launcher should be at `store/tiles/Peel 3DS.sh`.
+
+**Try it without a game.** Leave the library empty and choose **Test controls**. Press A to increase the count on the top screen. Touch the lower screen to see the coordinates. Press **F + Start** to return.
+
+## Find and play games
+
+Peel scans `roms/3ds/` on both cards and up to seven levels of subfolders for `.3ds`, `.cci`, `.cxi`, `.3dsx` and `.zcci` files. Hidden files, symbolic links and Pocket Native `.sh` launchers are skipped. The grid shows up to eight games per page. Wait briefly on a long title to see the full name scroll on both screens.
+
+| In the library | Action |
+| --- | --- |
+| D-pad or swipe left/right | Move between games |
+| L / R | Switch between All games, Recent and Favorites |
+| Y or the star | Add or remove a favorite |
+| Select | [Search the current tab](../assets/screenshots/search-en.png) |
+| X | Open settings for all games. Press Y there for the selected game |
+| A / Start | Launch the selection |
+| B | Clear an active filter, then exit to BananaOS |
+
+**Search.** Type by touch or with the D-pad and A. `le` matches `Legend`. Search ignores ASCII case, spaces and hyphens. L/R cycles through extra characters from titles, including Chinese characters and Korean initials. X deletes one character, Y clears the field, Start applies and B cancels.
+
+**Artwork.** Peel first reads the embedded SMDH icon. If it is missing, place a matching PNG beside the game, such as `Demo.png` beside `Demo.3dsx`, up to 2048×2048. Otherwise Peel shows a landscape. It caches up to 24 icons.
+
+**During play.** Press **F** to pause, **F + L3** to cycle the top-screen fit or **F + Y** to toggle the FPS counter. Save in the game before choosing **Quit game** or pressing **F + Start**. A normal exit restores your tab, filter and selection. A failed launch or forced exit can return you to BananaOS.
+
+## Tune one game or the whole library
+
+Press **X** in the library for defaults. Press **Y** inside settings to switch to the selected game. L/R changes pages. Up/Down selects a row and Left/Right or A changes its value. Changes save immediately and game options apply at the next launch. An asterisk marks a game override. **X** on that row restores the global value. **B** returns to the library.
+
+| Page | What to adjust |
+| --- | --- |
+| [Quick settings](../assets/screenshots/quick-en.png) | Internal resolution, top-screen fit, SGSR upscaling, automatic frame skip, frame generation and FPS counter |
+| [Graphics](../assets/screenshots/graphics-en.png) | SGSR sharpness, texture sampling, 30 FPS pacing, shader compilation, accurate multiplication and the shared shader cache limit |
+| [System](../assets/screenshots/system-en.png) | Interface language, 3DS language, region, console model and emulated CPU clock |
+| Controls | Right stick mode, dead zone and microphone noise |
+
+- **Start at 1×.** Internal resolution ranges from 0.75× to 2× in 0.25× steps. Try 0.75× if rendering is slow. For a sharper picture, try 1× with SGSR before increasing resolution. SGSR filters the finished image.
+- **Keep the picture in proportion.** Top screen fit only changes how the image fills the panel. Choose Keep aspect, Stretch, Crop sides or Half-way. The two controls on the lower library screen adjust the selected game directly.
+- **Motion.** Auto frame skip starts on. It can help a slow game keep up by showing fewer distinct frames. Leave 30 FPS pacing on Auto initially. Zest Light frame generation starts off. It interpolates top-screen frames without speeding up the game.
+- **Language.** Press **X → R → R → Interface language**. Follow BananaOS or select English, 한국어, 简体中文 or 繁體中文. The library changes immediately and the pause menu follows on the next launch. This is app-wide. **3DS language** separately offers 12 console languages for games that support them.
+
+## Saves, troubleshooting and removal
+
+Paths below are relative to the first card’s data partition.
+
+| Symptom or task | Where to look |
+| --- | --- |
+| Missing saves | Back up `peel/save/` and `peel/system/`. If `3ds-dev/save/` or `3ds-dev/system/` already exists, the launcher uses that legacy folder for the corresponding data. |
+| A setting changed or a favorite vanished | Check `peel/settings.conf`, `peel/games/` and `peel/library.conf`. Profiles and favorites use the card slot and relative path. Moving or renaming a file changes its identity. |
+| Empty list | Return to All games, clear the filter with B, check the folder and extension, then reopen Peel to rescan. |
+| A game closes unexpectedly | Check `peel/standalone.log` for the launch path, `peel/last.log` for runtime messages and `peel/guard.log` for low-memory exits. Recent records launch attempts, including failures. |
+
+**Memory on stock BananaOS.** The library releases its memory before starting a game. The launcher monitors available memory and can stop the game to protect the system. Stock BananaOS 0.7.0 on RG DS Plus [disables swap and zram](https://github.com/Bananalinux/BananaLinux/blob/v0.7.0/buildroot/board/rgds/linux-banana.fragment#L177-L180). Installing Peel leaves that unchanged. Memory-intensive games may close during longer sessions. Save frequently.
+
+**Uninstall.** Remove only `store/apps/peel3ds/`, `store/tiles/Peel 3DS.sh`, `store/tiles/media/box/Peel 3DS.png`, `store/tiles/media/label/Peel 3DS.png`. Keep `peel/` and `3ds-dev/` to preserve your data.

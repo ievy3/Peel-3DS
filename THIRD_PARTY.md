@@ -1,0 +1,89 @@
+# Peel 3DS v0.1.0 · Credits and source guide
+
+[English](README.md) · [한국어](README.ko.md) · [简体中文](README.zh-CN.md) · [Release](https://github.com/ievy3/Peel-3DS/releases/tag/v0.1.0) · [Supplemental notices](test-device/vendor/THIRD-PARTY-NOTICES.txt)
+
+This guide covers the standalone BananaOS AArch64 package based on Peel r20. The [original ZIP](https://github.com/ievy3/Peel-3DS/releases/download/v0.1.0/Peel-3DS-v0.1.0-BananaOS-aarch64.zip) contains 12 notice files under `store/apps/peel3ds/runtime/licenses/`. Read them together with the supplemental notices above. The original ZIP predates that supplement. The current [packaging script](test-device/build.sh) includes it in the same folder.
+
+**Correction to the original manifest.** The `core_upstream` field in the original `peel-runtime.json` says `GPL-2.0-or-later`. The archived `core/src/core/core.cpp` header specifies GPL version 3 or later. The archived `core/LICENSE.txt` and the ZIP’s `Azahar.txt` contain identical GPLv3 text. Current packaging points to the source headers and notices. Each component retains its own terms.
+
+## License guide
+
+These terms apply to the listed components. This guide does not grant a single license for the entire repository, the standalone app or the original artwork.
+
+| Component | Terms and where to read them |
+| --- | --- |
+| Modified Azahar RF core | The ZIP includes `Azahar.txt` ([GPLv3](https://opensource.org/license/gpl-3.0)). Check individual headers. For example, `src/core/core.cpp` states GPL-3.0-or-later, while the [r20 GS Fast Emit header](https://github.com/ievy3/PeeledOS/blob/v8.6/tools/peeledos/v8.6/core/core-8.4-to-8.6.patch#L2364-L2623) states GPL-2.0-or-later. The [source guide below](#finding-the-sources-for-the-release) links the base, changes and build scripts. |
+| BananaLinux UI code, SMDH reader, ROCKNIXDS RndsRaster and libretro API header | MIT. See `BananaLinux.txt`, `PeeledOS-LICENSE.txt` and the [supplement](test-device/vendor/THIRD-PARTY-NOTICES.txt) for the ROCKNIXDS and RetroArch team notices. The header’s license applies to that header. |
+| Mesa 26.3.1 and Panfrost | Mostly MIT. Check `Mesa-license.rst`, the source file SPDX identifiers and the `mesa/licenses/` directory in the r14 archive. |
+| Qualcomm SGSR 1 and Zstandard | BSD-3-Clause notices in `snapdragon-gsr.txt` and `ZSTD-LICENSE.txt`. |
+| Noto Sans KR, Inter, Fusion Pixel and related fonts | SIL OFL 1.1 and additional font-specific permissions. See [Fonts](#fonts). |
+| libctru, SoundTouch and FAAD2 | libctru uses zlib-style terms. SoundTouch specifies LGPL-2.1-or-later and FAAD2’s decoder specifies GPL-2.0-or-later. See the [supplement](test-device/vendor/THIRD-PARTY-NOTICES.txt) for texts and acknowledgments, including Newlib and the LibreSSL/OpenSSL components. |
+
+## What changed in Peel r20
+
+Noctil Patchworks adapted [Azahar RF `249b6c58e719dddc5a4aad1b5d2d432047e42320`](https://github.com/rfandango/azahar-rf/tree/249b6c58e719dddc5a4aad1b5d2d432047e42320) for Linux and OpenGL ES on the RG DS Plus. The standalone release of **12 December 2026** includes the resulting r20 core. The SHA-256 hashes of `azahar_libretro.so`, `peel` (Zest Light) and `mesa/libgallium-26.3.1.so` in the installation ZIP match the [v8.6 manifest](https://github.com/ievy3/PeeledOS/blob/v8.6/tools/peeledos/peel-runtime.json). The standalone launcher uses app-local libraries and settings, and leaves kernel memory configuration to BananaOS.
+
+| Comparison | Modified | Added | Omitted |
+| --- | ---: | ---: | ---: |
+| Core `src/` | 93 | 17 | 1 |
+| Of those, `src/video_core/` | 67 | 13 | 0 |
+
+**How to reproduce the counts.** Export `src/` from the pinned upstream commit with `git archive`. Compare each file’s relative path and SHA-256 with `core-8.6-src-tree.sha256` in the [r20 source archive](https://github.com/ievy3/PeeledOS/releases/download/v8.6/peel-8.6-source.tar.gz). The baseline has 1,863 files and the manifest lists 1,879. The one omitted path is the optional built-in key header. The build disables `ENABLE_BUILTIN_KEYBLOB`. These are source differences, including diagnostics and inactive backends. They do not count optimizations or measure speed.
+
+**Driver comparison.** Count each destination path once across the six patches listed under `mesa.patches` in the manifest. They touch 28 files, including 17 under `src/gallium/drivers/panfrost/`. The patches cover [shader reuse and NIR caching](https://github.com/ievy3/PeeledOS/blob/v8.6/tools/peeledos/mesa-26.3.1-panfrost.patch), [buffer mappings and GL threading](https://github.com/ievy3/PeeledOS/blob/v8.6/tools/peeledos/r14/mesa-bocache-glthread.patch), [index ranges](https://github.com/ievy3/PeeledOS/blob/v8.6/tools/peeledos/v8.1/mesa/mesa26-glthread-keep-index-range.patch), [job overlap](https://github.com/ievy3/PeeledOS/blob/v8.6/tools/peeledos/v8.2/mesa/mesa26-panfrost-jm-overlap.patch) and [the two r20 queue and fence patches](https://github.com/ievy3/PeeledOS/tree/v8.6/tools/peeledos/v8.6/mesa).
+
+**Geometry shaders.** [Citra documented PICA200 geometry shaders in 2017](https://citra.azahar-emu.org/entry/citra-progress-report-2017-september/). The [Azahar RF pipeline](https://github.com/rfandango/azahar-rf/blob/249b6c58e719dddc5a4aad1b5d2d432047e42320/src/video_core/pica/geometry_pipeline.cpp#L320-L384) already invokes the shader. Peel’s [GS Fast Emit implementation](https://github.com/ievy3/PeeledOS/blob/v8.6/tools/peeledos/v8.6/core/core-8.4-to-8.6.patch#L2364-L2623) precomputes the output mapping for the draw and streamlines triangle submission. The r20 launcher sets `PEEL_PICA_GS_FASTEMIT=1`. A separate diagnostic mode compares the fast path against the original path. This is an optimization of the output stage. It does not move the entire guest geometry shader onto the host GPU.
+
+## People and projects
+
+| Contribution | Credits and provenance |
+| --- | --- |
+| Peel development | [Noctil Patchworks (@ievy3)](https://github.com/ievy3) developed the RG DS Plus port, core and Mesa changes, dual-screen frontend, standalone library, settings, launcher integration and input test, and created the orange artwork. [Earlier credits](https://github.com/ievy3/PeeledOS/blob/v8.6/tools/peeledos/credits.txt) use the short name **Noctil** for the same developer. |
+| 3DS emulation | The Citra and [Azahar](https://github.com/azahar-emu/azahar) contributors and [rfandango’s Azahar RF](https://github.com/rfandango/azahar-rf). Peel modifies the libretro core for the handheld. The [libretro](https://github.com/libretro/libretro-common) API header credits the RetroArch team, 2010–2023. |
+| Dual-screen interface | The [Peel frontend and pause menu](https://github.com/ievy3/PeeledOS/tree/v8.6/tools/peeledos/v8.6/peel) and [SMDH reader](https://github.com/ievy3/PeeledOS/blob/v8.6/ui/src/rom3ds_icon.cpp) come from PeeledOS. [BananaLinux](https://github.com/Bananalinux/BananaLinux/tree/4df49ae946516692c83afaf2ac7fa9eef74c97d3) by JorreFog and the Banana contributors supplies display, input and colour handling and [ROCKNIXDS](https://github.com/Bananalinux/ROCKNIXDS) Pixel’s RndsRaster. Its [MIT notice](https://github.com/Bananalinux/ROCKNIXDS/blob/main/LICENSE) is in the supplement. See `BananaLinux.txt`, `PeeledOS-LICENSE` and `PeeledOS-LICENSE.txt`. |
+| Graphics | [Mesa](https://www.mesa3d.org/) and Panfrost contributors. The private 26.3.1 build includes Gallium, EGL, GBM and OpenGL ES libraries. See `Mesa-license.rst` and the individual driver source files. [Snapdragon Game Super Resolution 1](https://github.com/ievy3/PeeledOS/tree/v8.6/tools/peeledos/sgsr) is adapted from Qualcomm Innovation Center, Inc. See `snapdragon-gsr.txt`. |
+| Frame generation | [Zest Light](https://github.com/ievy3/PeeledOS/tree/v8.6/tools/peeledos/zest) is Peel’s top-screen interpolation implementation. Its design was inspired by Lossless Scaling. |
+| Icons and compression | [Zstandard](https://github.com/facebook/zstd), Meta Platforms, Inc. and affiliates. The picker statically links libzstd for compressed icons. See `ZSTD-LICENSE.txt`. |
+| Homebrew input test | [probe.c](test-device/probe.c) uses [devkitPro](https://devkitpro.org/), devkitARM, [Newlib 4.6.0](https://github.com/devkitPro/newlib/blob/57bd8e1ade3cf46d2e61a72516ac8bfaf8fdfd62/COPYING.NEWLIB), [libctru](https://github.com/devkitPro/libctru/tree/v2.7.0) and [3dsxtool](https://github.com/devkitPro/3dstools). |
+| System dependencies | BananaOS provides FreeType, libpng, libdrm, ALSA, zlib, the system loader and the C, C++ and GCC runtime libraries. See [BananaLinux’s component credits](https://github.com/Bananalinux/BananaLinux/blob/v0.7.0/THIRD_PARTY.md) for the host OS. |
+
+### Fonts
+
+- The ZIP ships a weight-600 subset of **Noto Sans KR**. Adobe, 2014–2021. See `NotoSansKR-OFL.txt` and the [vendored font](test-device/vendor/NotoSansKR-600.ttf).
+- The interface loads **[Inter](https://github.com/rsms/inter)** by Rasmus Andersson and contributors and **[Fusion Pixel](https://github.com/TakWolf/fusion-pixel-font)** by TakWolf from BananaOS. The Peel frontend source also contains baked glyphs. Inter’s notice is in the [system font directory](https://github.com/Bananalinux/BananaLinux/tree/v0.7.0/ui/assets/banana/fonts).
+- The ZIP’s `fusion-pixel-licenses/` contains `OFL.txt`, `ark-pixel-OFL.txt`, `cubic-11-OFL.txt` and `galmuri-LICENSE.txt`. These credit Fusion Pixel, Ark Pixel, Cubic 11, JF Dot M+H 12, the M+ Fonts Project, M+ Bitmap Fonts by COZ and Galmuri by Lee Minseo.
+
+### Core dependencies
+
+The [supplement](test-device/vendor/THIRD-PARTY-NOTICES.txt) collects notices from the core source tree and associated upstream projects. It covers the following groups, including headers and build inputs. The source archive also contains optional backends that this build disables.
+
+- **CPU, memory and data** — Dynarmic, mcl, oaknut, Boost, robin-map, {fmt}, Crypto++, microtar, xxHash, Zstandard and JSON for Modern C++.
+- **Graphics** — DDS-KTX, glad, Khronos platform headers, LodePNG and nihstro.
+- **Audio** — Teakra, SoundTouch by Olli Parviainen and FAAD2 by M. Bakker and Nero AG.
+- **Network and platform** — ENet, cpp-httplib, LibreSSL, OpenSSL, SSLeay and Feral Interactive’s GameMode client header.
+- **System archives** — [B3n30/citra_system_archives](https://github.com/B3n30/citra_system_archives/tree/0baa5f5773432f04e3e671859780ded965c4248c) generates the replacement archives described in `core/externals/open_source_archives/Readme.md`. Its font inputs include GNU Unifont.
+
+Code from FAAD2 is copyright (c) Nero AG, www.nero.com
+
+This product includes software developed by the OpenSSL Project for use in the OpenSSL Toolkit. (http://www.openssl.org/)
+
+This product includes cryptographic software written by Eric Young (eay@cryptsoft.com). This product includes software written by Tim Hudson (tjh@cryptsoft.com).
+
+## Finding the sources for the release
+
+The [v0.1.0 tree](https://github.com/ievy3/Peel-3DS/tree/v0.1.0/test-device) contains the standalone app and packaging changes. For a normal package build, follow the [build instructions](test-device/README.md#build-from-pinned-inputs) with [BananaLinux at the pinned revision](https://github.com/Bananalinux/BananaLinux/tree/4df49ae946516692c83afaf2ac7fa9eef74c97d3) and the [r20 runtime](https://github.com/ievy3/PeeledOS/releases/download/v8.6/peel-8.6-runtime.tar.gz).
+
+To rebuild the runtime components, start with the full base and follow the source archives in order. The final archive contains incremental changes. It needs the earlier sources.
+
+| Step | Source archive | What to use |
+| --- | --- | --- |
+| 1 | [v8.0 · Peel r14](https://github.com/ievy3/PeeledOS/releases/download/v8.0/Peel-r14-source.tar.gz) | `BUILD.md`, `core/`, `mesa/`, `peel/`, build scripts, third-party sources and their license files. |
+| 2 | [v8.1](https://github.com/ievy3/PeeledOS/releases/download/v8.1/peel-8.1-source.tar.gz) | r14 → 8.1 |
+| 3 | [v8.2](https://github.com/ievy3/PeeledOS/releases/download/v8.2/peel-8.2-source.tar.gz) | 8.1 → 8.2, including driver changes |
+| 4 | [v8.3](https://github.com/ievy3/PeeledOS/releases/download/v8.3/peel-8.3-source.tar.gz) | 8.2 → 8.3 |
+| 5 | [v8.4](https://github.com/ievy3/PeeledOS/releases/download/v8.4/peel-8.4-source.tar.gz) | 8.3 → 8.4 |
+| 6 | [v8.6 · Peel r20](https://github.com/ievy3/PeeledOS/releases/download/v8.6/peel-8.6-source.tar.gz) | Follow `README-SOURCE.md` for the 8.4 → 8.6 core patch, Mesa queue and fence patches, and final frontend with Zest Light. |
+
+See the [patch index](https://github.com/ievy3/PeeledOS/tree/v8.6/tools/peeledos/v8.6) and `runtime/peel-runtime.json` for build identifiers and hashes. The upstream version numbers in this table identify source inputs. The standalone app uses its own version number.
+
+Peel 3DS is an independent project. Nintendo and Nintendo 3DS are trademarks of Nintendo. References to upstream projects and trademarks imply no endorsement.

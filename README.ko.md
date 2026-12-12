@@ -1,0 +1,78 @@
+<p align="center"><a href="README.md">English</a> · <strong>한국어</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+
+<p align="center">
+  <a href="assets/logo.png"><img src="assets/logo.png" width="180" height="180" alt="껍질을 벗긴 귤 안에 Peel 3DS라고 적힌 로고"></a>
+</p>
+
+<h1 align="center">Peel 3DS</h1>
+
+<p align="center">
+  <a href="https://github.com/ievy3/Peel-3DS/releases"><img src="assets/current-release.svg" alt="최신 릴리스"></a>
+  <a href="https://github.com/ievy3/Peel-3DS/releases"><img src="assets/github-downloads.svg" alt="GitHub 릴리스 파일 누적 다운로드"></a>
+</p>
+
+<p align="center">RG DS Plus에 맞춰 코어와 그래픽 드라이버를 최적화한 독립 실행형 듀얼스크린 Nintendo 3DS 에뮬레이터입니다.</p>
+
+<p align="center"><a href="https://github.com/ievy3/Peel-3DS/releases/tag/v0.1.0"><strong>v0.1.0 · 시험판</strong></a> · BananaOS 0.7.0 수동 설치</p>
+
+<p align="center">
+  <a href="https://github.com/ievy3/Peel-3DS/releases/download/v0.1.0/Peel-3DS-v0.1.0-BananaOS-aarch64.zip"><strong>설치 ZIP 다운로드 · AArch64 · 25.9 MiB</strong></a> · <a href="#bananaos-070에-설치하기">설치 방법</a> · <a href="THIRD_PARTY.md">크레딧과 소스</a>
+</p>
+
+<p align="center">
+  <a href="assets/screenshots/library-en.png"><img src="assets/screenshots/library-en.png" width="46%" alt="게임 목록과 터치 조작부"></a>
+  <a href="assets/screenshots/quick-en.png"><img src="assets/screenshots/quick-en.png" width="46%" alt="내부 해상도가 1배로 설정된 빠른 설정"></a>
+</p>
+
+<sub>QEMU에서 순정 BananaOS 0.7.0으로 실행한 게임 목록과 빠른 설정입니다. 목록에는 앱에 포함된 입력 테스트를 표시했습니다.</sub>
+
+## Peel은 무엇이 다른가요?
+
+- **듀얼스크린 게임 목록** — 위 화면에서 게임을 고르고 아래 화면을 터치해 실행하거나 즐겨찾기에 추가하세요.
+- **게임별 설정** — 게임마다 해상도, 상단 화면 비율, 업스케일링을 따로 설정할 수 있습니다.
+- **RG DS Plus 최적화** — Peel r20 코어와 수정한 Mesa 드라이버는 Mali-G52에서 셰이더를 재사용하고 CPU와 GPU 사이의 데이터 복사를 줄입니다. 이 드라이버는 Peel에서만 사용합니다.
+- **프레임 건너뛰기와 보간** — 자동 프레임 건너뛰기는 게임 속도가 떨어질 때 상단 화면의 그리기 횟수를 줄입니다. Zest Light는 게임 속도를 바꾸지 않고 상단 화면의 움직임을 더 부드럽게 보여 줍니다.
+
+[코어와 드라이버 변경 내역 · r1–r20 개발 이력과 실측 결과](docs/r20.ko.md)
+
+## BananaOS 0.7.0에 설치하기
+
+**RG DS Plus**에서는 메뉴 조작과 짧은 게임 플레이를 확인했습니다. **RG DS**는 640×480 화면 배치만 소프트웨어로 확인했으며, 실기에서는 아직 테스트하지 않았습니다.
+
+1. [v0.1.0 ZIP](https://github.com/ievy3/Peel-3DS/releases/download/v0.1.0/Peel-3DS-v0.1.0-BananaOS-aarch64.zip)을 받으세요. RC3를 설치했다면 같은 빌드이므로 다시 설치할 필요가 없습니다.
+2. 기기 전원을 끄고 첫 번째 SD 카드를 꺼내세요. 기존 `peel/`과 `3ds-dev/` 폴더가 있다면 백업하세요.
+3. **첫 번째 카드의 데이터 파티션 최상위**에 압축을 푸세요. 다른 앱은 유지한 채 기존 `store/` 폴더와 병합하고 `store/tiles/Peel 3DS.sh`가 있는지 확인하세요.
+4. 직접 덤프하고 복호화한 게임이나 홈브루를 첫 번째 또는 두 번째 카드의 `roms/3ds/`에 넣으세요. 설치 파일에는 상용 게임과 본체 키가 없습니다.
+5. 카드를 다시 꽂고 [**앱 → Peel 3DS**](assets/screenshots/bananaos-apps.png)를 열어 **A**로 게임을 실행하세요.
+
+**게임 없이 테스트하려면** 빈 게임 목록에서 **Test controls**를 선택해 버튼과 터치 입력을 확인하세요.
+
+<details>
+<summary>설치 파일 확인 · SHA-256</summary>
+
+```text
+67aed5d08e4b8726b73de32de7618e2a9dad2c15bf5ceb9636e08f3253967b5e
+```
+
+</details>
+
+## 기본 조작
+
+| 화면 | 버튼 | 동작 |
+| --- | --- | --- |
+| 게임 목록 | **Select** | 현재 탭에서 검색 |
+| 게임 목록 | **X** → **Y** | 전체 설정을 열고 선택한 게임의 설정으로 전환 |
+| 플레이 중 | **F** | 일시정지 메뉴 열기 |
+| 플레이 중 | **F + L3** | 상단 화면 맞춤 전환 |
+| 플레이 중 | **F + Y** | FPS 표시 전환 |
+| 플레이 중 | **F + Start** | 게임 종료 후 목록으로 복귀 |
+
+메모리를 많이 쓰는 게임은 장시간 플레이 중에 종료될 수 있습니다. 수시로 저장하고, 종료 전에도 게임 안에서 저장하세요.
+
+[사용 설명서](docs/guide.ko.md) · [그래픽과 언어 설정](docs/guide.ko.md#전체-설정과-게임별-설정) · [저장 데이터와 문제 해결](docs/guide.ko.md#저장-데이터와-문제-해결)
+
+## 크레딧과 라이선스
+
+[Noctil Patchworks (@ievy3)](https://github.com/ievy3)가 RG DS Plus에 맞춰 Azahar RF 코어와 Mesa 드라이버를 수정하고 듀얼스크린 프론트엔드와 독립 앱을 개발했습니다.
+
+[빌드와 테스트](test-device/README.md) · [크레딧, 라이선스와 소스 코드](THIRD_PARTY.md) · [추가 라이선스 고지문](test-device/vendor/THIRD-PARTY-NOTICES.txt)
